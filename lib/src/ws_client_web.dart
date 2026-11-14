@@ -3,7 +3,6 @@ import 'package:web/web.dart' as web;
 import 'dart:convert';
 import 'dart:js_interop';
 import 'dart:math';
-import 'dart:typed_data';
 import 'ws_client.dart';
 
 class WsClientWeb implements WsClient {
