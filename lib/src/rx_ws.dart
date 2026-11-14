@@ -7,31 +7,31 @@ import 'package:crypto/crypto.dart';
 import 'ws_client.dart';
 
 /// WebSocket frame operation codes as defined in RFC 6455.
-/// 
+///
 /// Each opcode represents a different type of WebSocket frame that can be
 /// transmitted during the connection lifecycle.
 enum OpCode {
   /// Indicates a continuation frame (used for fragmented messages)
   continuation,
-  
+
   /// Text frame containing UTF-8 encoded text data
   text,
-  
+
   /// Binary frame containing arbitrary binary data
   binary,
-  
+
   /// Connection close frame
   close,
-  
+
   /// Ping frame (for keepalive)
   ping,
-  
+
   /// Pong frame (response to ping)
   pong,
 }
 
 /// A robust, production-ready WebSocket client for Dart applications.
-/// 
+///
 /// [RxWs] implements a complete RFC 6455 WebSocket client with support for:
 /// - **Auto-reconnection**: Automatic reconnection with exponential backoff
 /// - **Heartbeat & Ping/Pong**: Built-in keepalive mechanism to detect dead connections
@@ -39,32 +39,32 @@ enum OpCode {
 /// - **Backpressure Handling**: Queue-based message sending with flow control
 /// - **TLS/SSL Support**: Secure WebSocket connections (wss://)
 /// - **Custom Headers**: Support for adding custom HTTP headers during handshake
-/// 
+///
 /// ## Key Features
-/// 
+///
 /// - **State Management**: Track connection state through `WSState` enum
 /// - **Stream-based API**: All events (open, close, message, error, state) are exposed as streams
 /// - **Automatic Reconnection**: Configurable retry attempts with exponential backoff
 /// - **Resource Cleanup**: Proper cleanup of sockets, timers, and stream controllers
-/// 
+///
 /// ## Connection States
-/// 
+///
 /// - `WSState.closed`: Initial state, connection closed
 /// - `WSState.connecting`: Connection attempt in progress (handshake)
 /// - `WSState.open`: Connection established, ready for communication
 /// - `WSState.closing`: Graceful close in progress
-/// 
+///
 /// ## Usage Example
-/// 
+///
 /// ```dart
 /// final rxWs = RxWs(autoReconnect: true, maxRetry: 10);
-/// 
+///
 /// // Listen for connection established
 /// rxWs.onOpen.listen((_) {
 ///   print('Connected!');
 ///   rxWs.sendText('Hello Server');
 /// });
-/// 
+///
 /// // Listen for incoming text messages
 /// rxWs.messages.listen((message) {
 ///   if (message is String) {
@@ -73,24 +73,24 @@ enum OpCode {
 ///     print('Binary: ${message.length} bytes');
 ///   }
 /// });
-/// 
+///
 /// // Listen for state changes
 /// rxWs.states.listen((state) {
 ///   print('State: $state');
 /// });
-/// 
+///
 /// // Connect
 /// await rxWs.connect('wss://echo.websocket.org');
-/// 
+///
 /// // Send text
 /// rxWs.sendText('Hello');
-/// 
+///
 /// // Send binary
 /// rxWs.sendBinary([1, 2, 3, 4, 5]);
-/// 
+///
 /// // Ping to detect dead connections
 /// rxWs.ping();
-/// 
+///
 /// // Close gracefully
 /// rxWs.close();
 /// ```
@@ -114,15 +114,15 @@ class RxWs {
   bool get isClosed => _state == WSState.closed;
 
   // Configuration parameters
-  
+
   /// Whether to automatically attempt reconnection when connection is lost
   final bool autoReconnect;
-  
+
   /// Maximum number of reconnection attempts before giving up
   final int maxRetry;
 
   // Stream controllers for connection events
-  
+
   /// Internal stream controller for connection open events
   final _onOpenController = StreamController<void>.broadcast();
 
@@ -134,15 +134,15 @@ class RxWs {
 
   /// Returns a stream that emits when the connection is successfully opened
   Stream<void> get onOpen => _onOpenController.stream;
-  
+
   /// Returns a stream that emits when the connection is closed
   Stream<void> get onClose => _onCloseController.stream;
-  
+
   /// Returns a stream that emits error events
   Stream<dynamic> get onError => _onErrorController.stream;
 
   // Message stream
-  
+
   /// Internal stream controller for incoming messages
   final _messageController = StreamController<dynamic>.broadcast();
 
@@ -150,7 +150,7 @@ class RxWs {
   Stream<dynamic> get messages => _messageController.stream;
 
   // State stream
-  
+
   /// Internal stream controller for state change events
   final _stateController = StreamController<WSState>.broadcast();
 
@@ -158,7 +158,7 @@ class RxWs {
   Stream<WSState> get states => _stateController.stream;
 
   // Internal buffers and state
-  
+
   /// Receive buffer for accumulating frame data
   Uint8List _buffer = Uint8List(0);
 
@@ -172,37 +172,40 @@ class RxWs {
   String? _handshakeKey;
 
   // Backpressure queue management
-  
+
   /// Queue of frames waiting to be sent
   final _sendQueue = <List<int>>[];
-  
+
   /// Flag to prevent concurrent sends
   bool _isSending = false;
 
   // Reconnection management
-  
+
   /// Current reconnection attempt count
   int _retry = 0;
 
+  /// 是否为用户主动关闭（防止主动 close 后仍然自动重连）
+  bool _isManualClose = false;
+
   // Heartbeat and keepalive
-  
+
   /// Timer for periodic heartbeat pings
   Timer? _heartbeat;
-  
+
   /// Timer for pong response timeout
   Timer? _pongTimeout;
 
   // Connection information
-  
+
   /// Remote host address
   late String _host;
-  
+
   /// Remote port number
   late int _port;
-  
+
   /// WebSocket path and query string (e.g., "/chat?room=123")
   late String _path;
-  
+
   /// Whether to use TLS/SSL (wss:// vs ws://)
   bool _useTLS = false;
 
@@ -210,11 +213,11 @@ class RxWs {
   Map<String, String> headers = {};
 
   /// Creates a new [RxWs] instance with optional reconnection configuration.
-  /// 
+  ///
   /// Parameters:
   ///   - [autoReconnect]: Enable automatic reconnection (default: true)
   ///   - [maxRetry]: Maximum reconnection attempts (default: 10)
-  /// 
+  ///
   /// Example:
   /// ```dart
   /// final client = RxWs(autoReconnect: true, maxRetry: 5);
@@ -229,23 +232,23 @@ class RxWs {
   // ---------------------------------------------------------------------------
 
   /// Establishes a WebSocket connection to the specified [urlString].
-  /// 
+  ///
   /// The URL must be a valid WebSocket URL starting with `ws://` or `wss://`.
   /// Optional [headers] can be provided for custom HTTP headers during the
   /// WebSocket upgrade handshake.
-  /// 
+  ///
   /// The connection state will transition: closed → connecting → open (or closed on failure).
-  /// 
+  ///
   /// If [autoReconnect] is enabled and the connection fails, automatic reconnection
   /// will be attempted with exponential backoff delay.
-  /// 
+  ///
   /// Throws an [ArgumentError] if the URL scheme is not `ws://` or `wss://`.
   /// Throws an exception if the connection cannot be established within 10 seconds.
-  /// 
+  ///
   /// Parameters:
   ///   - [urlString]: The WebSocket URL (e.g., 'wss://echo.websocket.org/')
   ///   - [headers]: Optional custom HTTP headers for the upgrade request
-  /// 
+  ///
   /// Example:
   /// ```dart
   /// await rxWs.connect('wss://echo.websocket.org/');
@@ -256,22 +259,25 @@ class RxWs {
   /// ```
   Future<void> connect(String urlString, {Map<String, String>? headers}) async {
     try {
+      _isManualClose = false; // 重置主动关闭标志
+
       // Parse and validate the URL
       final uri = Uri.parse(urlString);
       if (uri.scheme != 'ws' && uri.scheme != 'wss') {
-        throw ArgumentError("Protocol error: URL must start with ws:// or wss://");
+        throw ArgumentError(
+            "Protocol error: URL must start with ws:// or wss://");
       }
 
       // Determine if using TLS (wss) or plain (ws)
       _useTLS = (uri.scheme == 'wss');
       _host = uri.host;
-      
+
       // Default ports: 80 for ws, 443 for wss
       _port = uri.hasPort ? uri.port : (_useTLS ? 443 : 80);
-      
+
       // Ensure path is not empty, default to "/"
       _path = uri.path.isEmpty ? "/" : uri.path;
-      
+
       // Append query parameters if present
       if (uri.hasQuery) {
         _path += "?${uri.query}";
@@ -282,20 +288,21 @@ class RxWs {
       _setState(WSState.connecting);
 
       // Connect via Socket or SecureSocket based on TLS requirement
-      _socket = await (_useTLS 
-          ? SecureSocket.connect(_host, _port) 
-          : Socket.connect(_host, _port)
-      ).timeout(const Duration(seconds: 10));
+      _socket = await (_useTLS
+              ? SecureSocket.connect(_host, _port)
+              : Socket.connect(_host, _port))
+          .timeout(const Duration(seconds: 10));
 
       _retry = 0;
-      
+
       // Generate random 16-byte base64-encoded handshake key
-      final key = base64Encode(List<int>.generate(16, (_) => Random().nextInt(256)));
+      final key =
+          base64Encode(List<int>.generate(16, (_) => Random().nextInt(256)));
       _handshakeKey = key;
 
       // Format custom headers if provided
-      final headerStr = this.headers.isNotEmpty 
-          ? "${this.headers.entries.map((e) => "${e.key}: ${e.value}").join("\r\n")}\r\n" 
+      final headerStr = this.headers.isNotEmpty
+          ? "${this.headers.entries.map((e) => "${e.key}: ${e.value}").join("\r\n")}\r\n"
           : "";
 
       // Construct the standard HTTP WebSocket upgrade request
@@ -309,7 +316,7 @@ class RxWs {
           '\r\n';
 
       _socket!.add(utf8.encode(request));
-      
+
       // Listen for incoming data
       _socket!.listen(_onData, onDone: _onClose, onError: (_) => _onClose());
     } catch (_) {
@@ -320,15 +327,17 @@ class RxWs {
   // ---------------------------------------------------------------------------
   // Data Frame Processing
   // ---------------------------------------------------------------------------
-  
+
   /// Updates the internal connection state and notifies listeners via the state stream.
   void _setState(WSState s) {
     _state = s;
-    _stateController.add(s);
+    if (!_stateController.isClosed) {
+      _stateController.add(s);
+    }
   }
 
   /// Handles incoming data from the socket.
-  /// 
+  ///
   /// During handshake phase, validates the WebSocket upgrade response.
   /// After connection is established, parses incoming WebSocket frames.
   void _onData(Uint8List data) {
@@ -343,11 +352,11 @@ class RxWs {
   }
 
   /// Completes the WebSocket handshake by validating the server's response.
-  /// 
+  ///
   /// Validates:
   /// 1. HTTP 101 Switching Protocols response status
   /// 2. Sec-WebSocket-Accept header matches expected value (SHA1 + base64 of key)
-  /// 
+  ///
   /// If validation succeeds, transitions to WSState.open and starts heartbeat.
   /// If validation fails, triggers reconnection attempt.
   void _tryCompleteHandshake() {
@@ -365,10 +374,8 @@ class RxWs {
     }
 
     // Validate and verify Sec-WebSocket-Accept header
-    final acceptPattern = RegExp(
-      r'Sec-WebSocket-Accept:\s*([a-zA-Z0-9+/=]+)',
-      caseSensitive: false
-    );
+    final acceptPattern = RegExp(r'Sec-WebSocket-Accept:\s*([a-zA-Z0-9+/=]+)',
+        caseSensitive: false);
     final match = acceptPattern.firstMatch(headerPart);
     if (match == null) {
       _reconnect();
@@ -376,9 +383,10 @@ class RxWs {
     }
 
     final serverAccept = match.group(1)!;
-    final expectedAccept = base64Encode(sha1.convert(
-      utf8.encode("${_handshakeKey!}258EAFA5-E914-47DA-95CA-C5AB0DC85B11")
-    ).bytes);
+    final expectedAccept = base64Encode(sha1
+        .convert(utf8
+            .encode("${_handshakeKey!}258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+        .bytes);
 
     if (serverAccept != expectedAccept) {
       _reconnect();
@@ -408,7 +416,7 @@ class RxWs {
   int _bufferOffset = 0;
 
   /// Parses incoming WebSocket frames from the receive buffer.
-  /// 
+  ///
   /// WebSocket frame format (RFC 6455):
   /// ```
   /// 0                   1                   2                   3
@@ -456,7 +464,7 @@ class RxWs {
         }
       }
 
-      // Extract masking key (client-to-server frames are always masked)
+      // Masking key (4 bytes) if present
       List<int>? maskKey;
       if (masked) {
         if (offset + 4 > _buffer.length) return;
@@ -464,76 +472,52 @@ class RxWs {
         offset += 4;
       }
 
-      // Check if we have the complete payload
+      // Check if full payload is available
       if (offset + payloadLen > _buffer.length) return;
 
-      // Extract payload data
-      final payload = _buffer.sublist(offset, offset + payloadLen);
-
-      // Unmask payload if masked (for server-to-client frames, usually not masked)
+      // Extract and unmask payload
+      List<int> payload = _buffer.sublist(offset, offset + payloadLen);
       if (masked && maskKey != null) {
         for (int i = 0; i < payload.length; i++) {
           payload[i] ^= maskKey[i % 4];
         }
       }
 
-      // Handle the frame
-      _handleFrame(fin, opcode, payload);
-
-      // Update buffer offset to next frame
+      // Advance buffer offset
       _bufferOffset = offset + payloadLen;
 
-      // Clear buffer if all data has been processed
-      if (_bufferOffset >= _buffer.length) {
-        _buffer = Uint8List(0);
-        _bufferOffset = 0;
-        break;
+      // Handle fragmentation
+      if (!fin || opcode == 0x0) {
+        if (opcode != 0x0) {
+          _fragmentOpcode = opcode;
+          _fragmentBuffer = [];
+        }
+        _fragmentBuffer.addAll(payload);
+        if (fin) {
+          _emitMessage(_fragmentOpcode ?? opcode, _fragmentBuffer);
+          _fragmentBuffer = [];
+          _fragmentOpcode = null;
+        }
+        continue;
       }
-    }
-  }
 
-  /// Handles a parsed WebSocket frame based on its opcode.
-  /// 
-  /// Opcode values:
-  /// - 0x0: Continuation frame (used for fragmented messages)
-  /// - 0x1: Text frame
-  /// - 0x2: Binary frame
-  /// - 0x8: Close frame
-  /// - 0x9: Ping frame
-  /// - 0xA: Pong frame
-  void _handleFrame(bool fin, int opcode, List<int> payload) {
-    // Handle continuation frame (opcode 0x0)
-    if (opcode == 0x0) {
-      _fragmentBuffer.addAll(payload);
-      if (fin) {
-        _emitMessage(_fragmentOpcode!, _fragmentBuffer);
-        _fragmentBuffer = [];
-      }
-      return;
+      // Complete message received
+      _emitMessage(opcode, payload);
     }
-
-    // If message is fragmented (FIN bit not set), store the opcode and payload
-    if (!fin) {
-      _fragmentOpcode = opcode;
-      _fragmentBuffer = payload;
-      return;
-    }
-
-    // Complete message received
-    _emitMessage(opcode, payload);
   }
 
   /// Emits a message to appropriate stream based on opcode.
-  /// 
+  ///
   /// Opcodes:
   /// - 0x1: Text message → emits as String
   /// - 0x2: Binary message → emits as Uint8List
   /// - 0x8: Close frame → closes connection
   /// - 0x9: Ping frame → responds with pong
   /// - 0xA: Pong frame → cancels pong timeout
+  /// 处理收到的帧（在 _emitMessage 中）
   void _emitMessage(int opcode, List<int> payload) {
     switch (opcode) {
-      case 0x1: // Text frame
+      case 0x1: // Text
         try {
           final text = utf8.decode(payload, allowMalformed: false);
           _messageController.add(text);
@@ -542,31 +526,30 @@ class RxWs {
         }
         break;
 
-      case 0x2: // Binary frame
+      case 0x2: // Binary
         _messageController.add(Uint8List.fromList(payload));
         break;
 
-      case 0x8: // Close frame
+      case 0x8: // Close
         close();
         break;
 
-      case 0x9: // Ping frame - respond with pong
-        _enqueue(_buildFrame(0xA, []));
+      case 0x9: // 收到服务器的 Ping → 立即回 Pong
+        _enqueue(_buildFrame(0xA, payload)); // 回相同 payload 的 Pong（RFC 要求）
         break;
 
-      case 0xA: // Pong frame - clear timeout
+      case 0xA: // 收到 Pong → 取消超时
         _pongTimeout?.cancel();
         _pongTimeout = null;
         break;
     }
   }
-
   // =========================
   // Backpressure Queue Management
   // =========================
 
   /// Enqueues a frame for sending with backpressure handling.
-  /// 
+  ///
   /// Frames are queued and sent sequentially to handle backpressure from the socket.
   void _enqueue(List<int> frame) {
     _sendQueue.add(frame);
@@ -574,7 +557,7 @@ class RxWs {
   }
 
   /// Flushes the send queue, sending all pending frames sequentially.
-  /// 
+  ///
   /// Only one flush operation runs at a time to ensure order and prevent race conditions.
   void _flush() async {
     if (_isSending || _socket == null) return;
@@ -582,8 +565,13 @@ class RxWs {
 
     while (_sendQueue.isNotEmpty) {
       final data = _sendQueue.removeAt(0);
-      _socket!.add(data);
-      await _socket!.flush();
+      try {
+        _socket!.add(data);
+        await _socket!.flush();
+      } catch (_) {
+        // Socket may already be closed
+        break;
+      }
     }
 
     _isSending = false;
@@ -594,61 +582,63 @@ class RxWs {
   // =========================
 
   /// Sends a text message to the WebSocket server.
-  /// 
+  ///
   /// The message is automatically UTF-8 encoded and wrapped in a WebSocket frame.
   /// The frame is queued and sent with backpressure handling.
-  /// 
+  ///
   /// Example:
   /// ```dart
   /// rxWs.sendText('Hello Server!');
   /// ```
   void sendText(String text) {
+    if (_state != WSState.open) return;
     _enqueue(_buildFrame(0x1, utf8.encode(text)));
   }
 
   /// Sends binary data to the WebSocket server.
-  /// 
+  ///
   /// The data is wrapped in a WebSocket binary frame and queued for transmission.
-  /// 
+  ///
   /// Example:
   /// ```dart
   /// rxWs.sendBinary([0x01, 0x02, 0x03]);
   /// ```
   void sendBinary(List<int> data) {
+    if (_state != WSState.open) return;
     _enqueue(_buildFrame(0x2, data));
   }
 
   /// Sends a ping frame to the server as a keepalive check.
-  /// 
-  /// The client expects a pong response within 5 seconds. If no pong is received,
+  ///
+  /// The client expects a pong response within 12 seconds. If no pong is received,
   /// the connection is considered dead and reconnection is triggered.
-  /// 
+  ///
   /// Ping frames are empty (no payload).
-  /// 
+  ///
   /// Example:
   /// ```dart
   /// rxWs.ping();
   /// ```
   void ping() {
     if (_state != WSState.open) return;
-    _enqueue(_buildFrame(0x9, []));
+    _enqueue(_buildFrame(0x9, [])); // 空 payload 的 Ping
     _startPongTimeout();
   }
 
   /// Constructs a WebSocket frame with proper encoding.
-  /// 
+  ///
   /// Frame structure:
   /// - FIN bit (1 bit) + opcode (4 bits)
   /// - MASK bit (1 bit) + payload length (7 bits) or extended
   /// - Masking key (4 bytes, for client-to-server)
   /// - Payload (masked XOR with masking key)
-  /// 
+  ///
   /// All frames from client to server must be masked per RFC 6455.
-  /// 
+  ///
   /// Parameters:
   ///   - [opcode]: Frame opcode (0x1=text, 0x2=binary, 0x9=ping, 0xA=pong, 0x8=close)
   ///   - [payload]: Frame payload data
-  /// 
+  ///
   /// Returns: Complete WebSocket frame as a list of integers
   List<int> _buildFrame(int opcode, List<int> payload) {
     final frame = <int>[];
@@ -691,27 +681,30 @@ class RxWs {
   // Heartbeat & Keepalive
   // =========================
 
-  /// Starts the heartbeat mechanism (sends ping every 10 seconds).
-  /// 
+  /// Starts the heartbeat mechanism (sends ping every 25 seconds).
+  ///
   /// The heartbeat helps detect dead connections and keeps the connection alive
   /// by sending periodic ping frames to the server.
   void _startHeartbeat() {
     _heartbeat?.cancel();
-    _heartbeat = Timer.periodic(const Duration(seconds: 10), (_) {
-      if (_state == WSState.open) {
-        ping();
+    _heartbeat = Timer.periodic(const Duration(seconds: 25), (_) {
+      if (_state == WSState.open && !_isManualClose) {
+        ping(); // 发送协议级 Ping
       }
     });
   }
 
-  /// Starts a timeout waiting for pong response (5 second timeout).
-  /// 
-  /// If no pong is received within 5 seconds, the connection is considered dead
+  /// Starts a timeout waiting for pong response (12 second timeout).
+  ///
+  /// If no pong is received within 12 seconds, the connection is considered dead
   /// and reconnection is triggered.
+  /// 启动 Pong 超时检测（12 秒内没收到 Pong 就重连）
   void _startPongTimeout() {
     _pongTimeout?.cancel();
-    _pongTimeout = Timer(Duration(seconds: 5), () {
-      _reconnect();
+    _pongTimeout = Timer(const Duration(seconds: 12), () {
+      if (!_isManualClose) {
+        _reconnect();
+      }
     });
   }
 
@@ -720,22 +713,18 @@ class RxWs {
   // =========================
 
   /// Handles reconnection with exponential backoff.
-  /// 
+  ///
   /// Reconnection strategy:
-  /// - Uses exponential backoff: delay = 2^retry seconds
+  /// - Uses exponential backoff: delay = 2^retry seconds (clamped to 1~30s)
   /// - Respects [maxRetry] limit
-  /// - If [autoReconnect] is disabled, no reconnection is attempted
+  /// - If [autoReconnect] is disabled or user manually closed, no reconnection is attempted
   /// - Exponential backoff prevents overwhelming the server
-  /// 
-  /// Delays:
-  /// - Attempt 1: 1 second (2^0)
-  /// - Attempt 2: 2 seconds (2^1)
-  /// - Attempt 3: 4 seconds (2^2)
-  /// - Attempt 4: 8 seconds (2^3)
-  /// - etc.
   void _reconnect() {
     try {
-      if (!autoReconnect || _state == WSState.closing) return;
+      // 主动关闭或关闭中时，不再重连
+      if (!autoReconnect || _isManualClose || _state == WSState.closing) {
+        return;
+      }
 
       // Clean up all old resources
       _cleanup();
@@ -746,23 +735,27 @@ class RxWs {
         return; // Max retries reached
       }
 
-      final delay = pow(2, _retry).toInt();
+      final delay = pow(2, _retry).clamp(1, 30).toInt();
       _retry++;
 
       // Schedule reconnection after delay
       Future.delayed(Duration(seconds: delay), () {
-        // Reconstruct original URL and reconnect
-        final scheme = _useTLS ? "wss" : "ws";
-        connect("$scheme://$_host:$_port$_path", headers: headers);
+        if (!_isManualClose) {
+          final scheme = _useTLS ? "wss" : "ws";
+          connect("$scheme://$_host:$_port$_path", headers: headers);
+        }
       });
     } catch (e) {
       _onErrorController.add(e);
-      _reconnect();
+      // 避免异常时无限递归，改为延迟重试
+      if (!_isManualClose && autoReconnect) {
+        Future.delayed(const Duration(seconds: 3), _reconnect);
+      }
     }
   }
 
   /// Cleans up all internal resources (sockets, timers, queues, buffers).
-  /// 
+  ///
   /// This is called before reconnection or during shutdown to ensure no
   /// resource leaks or orphaned timers.
   void _cleanup() {
@@ -770,7 +763,9 @@ class RxWs {
     _pongTimeout?.cancel();
     _heartbeat = null;
     _pongTimeout = null;
-    _socket?.destroy();
+    try {
+      _socket?.destroy();
+    } catch (_) {}
     _socket = null;
     _buffer = Uint8List(0);
     _bufferOffset = 0;
@@ -784,28 +779,43 @@ class RxWs {
   // =========================
 
   /// Gracefully closes the WebSocket connection.
-  /// 
+  ///
   /// Sends a close frame to the server, allowing it to respond before
   /// the connection is torn down. Cleans up all resources after closing.
-  /// 
+  ///
   /// State transitions: open → closing → closed
   void close() {
+    _isManualClose = true; // 关键：标记为主动关闭
     _setState(WSState.closing);
     _enqueue(_buildFrame(0x8, [])); // Send close frame
-    _socket?.close();
+    try {
+      _socket?.close();
+    } catch (_) {}
     _setState(WSState.closed);
-    _onCloseController.add(null);
+    if (!_onCloseController.isClosed) {
+      _onCloseController.add(null);
+    }
     _cleanup();
   }
 
   /// Handles socket close event and triggers reconnection if appropriate.
-  /// 
+  ///
   /// This is called when the socket reports it's done (connection lost),
   /// as opposed to [close()] which is user-initiated.
   void _onClose() {
     _heartbeat?.cancel();
     _pongTimeout?.cancel();
-    _onCloseController.add(null);
-    _reconnect();
+
+    if (!_onCloseController.isClosed) {
+      _onCloseController.add(null);
+    }
+
+    // 只有非主动关闭时才重连
+    if (!_isManualClose) {
+      _reconnect();
+    } else {
+      _setState(WSState.closed);
+      _cleanup();
+    }
   }
 }

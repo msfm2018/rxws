@@ -4,6 +4,25 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+## [1.1.3] - 2026-11-14
+
+### Fixed
+- **Web platform**: Added application-level heartbeat (`{"type":"ping"}` / `{"type":"pong"}`) to prevent idle disconnects caused by proxy/load-balancer timeouts (Nginx default 60s, Cloudflare ≈100s, etc.).
+- **Native platforms (Android / iOS / Desktop)**: Fixed race condition where calling `close()` could still trigger automatic reconnection.
+- **Native platforms**: Increased pong timeout from 5s to 12s to reduce false-positive reconnects on high-latency or unstable networks.
+- **Native platforms**: Adjusted heartbeat interval from 10s to 25s for better balance between keepalive and battery/network usage.
+- Improved resource cleanup of heartbeat and pong-timeout timers on both platforms.
+- Prevented recursive reconnect loops when exceptions occur during reconnection.
+
+### Changed
+- Heartbeat is now started automatically after a successful connection on both Web and native platforms.
+- `_isManualClose` flag is now consistently used on native side to distinguish user-initiated close from unexpected disconnects.
+- Exponential backoff delay is now clamped between 1s and 30s.
+
+### Improved
+- Better handling of dead connections detection across Web, Android, iOS and Desktop.
+- More robust behavior when the connection is behind reverse proxies or load balancers.
+
 ## [1.1.2] - 2026-06-03
 ### Fixed
 - Fixed empty "fixed" section in changelog (meta fix)
