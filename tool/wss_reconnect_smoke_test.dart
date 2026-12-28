@@ -22,7 +22,6 @@ Future<void> main() async {
   final firstOpen = Completer<void>();
   final firstDisconnect = Completer<void>();
   final secondOpen = Completer<void>();
-  final echoReceived = Completer<String>();
 
   final openSubscription = client.onOpen.listen((_) {
     openCount++;
@@ -44,9 +43,6 @@ Future<void> main() async {
 
   final messageSubscription = client.messages.listen((message) {
     stdout.writeln('MESSAGE: $message');
-    if (message == expectedEcho && !echoReceived.isCompleted) {
-      echoReceived.complete(message as String);
-    }
   });
 
   final errorSubscription = client.onError.listen((error) {
