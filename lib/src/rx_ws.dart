@@ -190,6 +190,9 @@ class RxWs {
   /// 是否为用户主动关闭（防止主动 close 后仍然自动重连）
   bool _isManualClose = false;
 
+  /// Prevents duplicate close notifications for the same connection.
+  bool _closeEventEmitted = false;
+
   // Heartbeat and keepalive
 
   /// Timer for periodic heartbeat pings
@@ -265,6 +268,7 @@ class RxWs {
     _reconnectTimer = null;
     try {
       _isManualClose = false; // 重置主动关闭标志
+      _closeEventEmitted = false;
 
       // Parse and validate the URL
       final uri = Uri.parse(urlString);
@@ -796,6 +800,10 @@ class RxWs {
   ///
   /// State transitions: open → closing → closed
   void close() {
+    // Make close() idempotent: callers may invoke it during explicit shutdown
+    // and again from finally/dispose cleanup.
+    if (_isManualClose && _closeEventEmitted) return;
+
     _isManualClose = true; // 关键：标记为主动关闭
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
@@ -805,10 +813,17 @@ class RxWs {
       _socket?.close();
     } catch (_) {}
     _setState(WSState.closed);
+    _emitCloseEvent();
+    _cleanup();
+  }
+
+  /// Emits at most one close event for the current connection.
+  void _emitCloseEvent() {
+    if (_closeEventEmitted) return;
+    _closeEventEmitted = true;
     if (!_onCloseController.isClosed) {
       _onCloseController.add(null);
     }
-    _cleanup();
   }
 
   /// Handles socket close event and triggers reconnection if appropriate.
@@ -816,12 +831,13 @@ class RxWs {
   /// This is called when the socket reports it's done (connection lost),
   /// as opposed to [close()] which is user-initiated.
   void _onClose() {
+    // Socket onDone/onError can both fire for one shutdown.
+    if (_closeEventEmitted) return;
+
     _heartbeat?.cancel();
     _pongTimeout?.cancel();
 
-    if (!_onCloseController.isClosed) {
-      _onCloseController.add(null);
-    }
+    _emitCloseEvent();
 
     // 只有非主动关闭时才重连
     if (!_isManualClose) {
