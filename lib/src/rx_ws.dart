@@ -184,6 +184,9 @@ class RxWs {
   /// Current reconnection attempt count
   int _retry = 0;
 
+  /// Cancelable timer for automatic reconnection.
+  Timer? _reconnectTimer;
+
   /// 是否为用户主动关闭（防止主动 close 后仍然自动重连）
   bool _isManualClose = false;
 
@@ -258,6 +261,8 @@ class RxWs {
   /// );
   /// ```
   Future<void> connect(String urlString, {Map<String, String>? headers}) async {
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
     try {
       _isManualClose = false; // 重置主动关闭标志
 
@@ -293,11 +298,9 @@ class RxWs {
               : Socket.connect(_host, _port))
           .timeout(const Duration(seconds: 10));
 
-      _retry = 0;
-
-      // Generate random 16-byte base64-encoded handshake key
-      final key =
-          base64Encode(List<int>.generate(16, (_) => Random().nextInt(256)));
+      // Generate a cryptographically secure 16-byte handshake key.
+      final key = base64Encode(
+          List<int>.generate(16, (_) => Random.secure().nextInt(256)));
       _handshakeKey = key;
 
       // Format custom headers if provided
@@ -400,6 +403,9 @@ class RxWs {
     } else {
       _buffer = Uint8List(0);
     }
+
+    // Reset retry count only after the WebSocket handshake succeeds.
+    _retry = 0;
 
     // Update state and notify listeners
     _setState(WSState.open);
@@ -721,8 +727,11 @@ class RxWs {
   /// - Exponential backoff prevents overwhelming the server
   void _reconnect() {
     try {
-      // 主动关闭或关闭中时，不再重连
-      if (!autoReconnect || _isManualClose || _state == WSState.closing) {
+      // Do not schedule duplicate retries or reconnect after a manual close.
+      if (!autoReconnect ||
+          _isManualClose ||
+          _state == WSState.closing ||
+          (_reconnectTimer?.isActive ?? false)) {
         return;
       }
 
@@ -738,8 +747,10 @@ class RxWs {
       final delay = pow(2, _retry).clamp(1, 30).toInt();
       _retry++;
 
-      // Schedule reconnection after delay
-      Future.delayed(Duration(seconds: delay), () {
+      // A Timer can be canceled when the user closes the client or reconnects
+      // manually, preventing a stale delayed callback from reopening the socket.
+      _reconnectTimer = Timer(Duration(seconds: delay), () {
+        _reconnectTimer = null;
         if (!_isManualClose) {
           final scheme = _useTLS ? "wss" : "ws";
           connect("$scheme://$_host:$_port$_path", headers: headers);
@@ -786,6 +797,8 @@ class RxWs {
   /// State transitions: open → closing → closed
   void close() {
     _isManualClose = true; // 关键：标记为主动关闭
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
     _setState(WSState.closing);
     _enqueue(_buildFrame(0x8, [])); // Send close frame
     try {
