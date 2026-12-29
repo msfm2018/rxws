@@ -1152,10 +1152,14 @@ class RxWs {
     }
 
     _closeHandshakeCompleter = Completer<void>();
-    _finishManualClose(socket, generation);
+    _finishManualClose(socket, generation, closePayload);
   }
 
-  Future<void> _finishManualClose(Socket socket, int generation) async {
+  Future<void> _finishManualClose(
+    Socket socket,
+    int generation,
+    List<int> closePayload,
+  ) async {
     final closeCompleter = _closeHandshakeCompleter;
     try {
       socket.add(_buildFrame(0x8, closePayload));
