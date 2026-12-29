@@ -13,7 +13,6 @@ Future<void> main() async {
   final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
   final firstRequest = Completer<void>();
   final releaseFirstHandshake = Completer<void>();
-  final firstPeer = Completer<WebSocket>();
   final secondPeer = Completer<WebSocket>();
   var requestCount = 0;
 
@@ -24,11 +23,19 @@ Future<void> main() async {
       await releaseFirstHandshake.future;
     }
 
-    final peer = await WebSocketTransformer.upgrade(request);
-    if (requestNumber == 1) {
-      if (!firstPeer.isCompleted) firstPeer.complete(peer);
-    } else if (requestNumber == 2) {
-      if (!secondPeer.isCompleted) secondPeer.complete(peer);
+    late final WebSocket peer;
+    try {
+      peer = await WebSocketTransformer.upgrade(request);
+    } catch (error) {
+      // The client intentionally destroys the superseded first socket.
+      if (requestNumber == 1) {
+        stdout.writeln('Old connection was superseded: $error');
+        return;
+      }
+      rethrow;
+    }
+    if (requestNumber == 2 && !secondPeer.isCompleted) {
+      secondPeer.complete(peer);
     }
 
     peer.listen((message) => peer.add(message));
@@ -62,13 +69,11 @@ Future<void> main() async {
     await opened.future.timeout(const Duration(seconds: 5));
     stdout.writeln('PASS: newer connection opened.');
 
-    // Let the old socket complete its handshake only after the new one is open.
+    // Release the delayed first request after the newer socket is established.
+    // Its socket should already have been destroyed by the superseding connect().
     releaseFirstHandshake.complete();
-    final oldPeer = await firstPeer.future.timeout(const Duration(seconds: 5));
-    await Future<void>.delayed(const Duration(milliseconds: 300));
-    oldPeer.close();
-
-    await Future<void>.delayed(const Duration(milliseconds: 300));
+    await firstConnect;
+    await Future<void>.delayed(const Duration(milliseconds: 500));
     if (openCount != 1 || !client.isConnected) {
       throw StateError('A stale connection callback changed the active connection.');
     }
@@ -81,7 +86,6 @@ Future<void> main() async {
     }
     stdout.writeln('PASS: active connection still sends and receives.');
 
-    await firstConnect;
     final peer = await secondPeer.future.timeout(const Duration(seconds: 5));
     await peer.close();
     stdout.writeln('ALL CONNECTION GENERATION TESTS PASSED.');
