@@ -9,7 +9,6 @@ import 'package:rxws/src/rx_ws.dart';
 /// Run: dart run tool/connect_replacement_smoke_test.dart
 Future<void> main() async {
   final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-  var requestCount = 0;
   final peers = <WebSocket>[];
   final serverSubscription = server.listen((request) async {
     final peer = await WebSocketTransformer.upgrade(request);
