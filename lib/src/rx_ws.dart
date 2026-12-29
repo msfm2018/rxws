@@ -1121,7 +1121,7 @@ class RxWs {
       closeCompleter.complete();
     }
 
-    _heartbeat?.
+    _heartbeat?.cancel();
     _pongTimeout?.cancel();
 
     _emitCloseEvent();
