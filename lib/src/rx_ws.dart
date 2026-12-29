@@ -1077,13 +1077,50 @@ class RxWs {
   // Graceful Shutdown
   // =========================
 
-  /// Gracefully closes the WebSocket connection.
+  /// Gracefully closes the WebSocket connection without a status code.
   ///
-  /// Sends a close frame to the server, allowing it to respond before
-  /// the connection is torn down. Cleans up all resources after closing.
+  /// Sends an empty Close frame and waits briefly for the peer's response.
+  void close() => _closeWithPayload(const <int>[]);
+
+  /// Gracefully closes the WebSocket connection with [code] and [reason].
+  ///
+  /// The status code must be a sendable RFC 6455 code: 1000–1014 excluding
+  /// 1004, 1005 and 1006, or an application/private code from 3000–4999.
+  /// The UTF-8 encoded [reason] must not exceed 123 bytes.
+  ///
+  /// Throws [ArgumentError] before changing connection state when the supplied
+  /// code or reason is invalid.
+  void closeWithCode(int code, [String? reason]) {
+    final isStandardCode = code >= 1000 &&
+        code <= 1014 &&
+        code != 1004 &&
+        code != 1005 &&
+        code != 1006;
+    final isApplicationCode = code >= 3000 && code <= 4999;
+    if (!isStandardCode && !isApplicationCode) {
+      throw ArgumentError.value(code, 'code', 'Invalid WebSocket close code.');
+    }
+
+    final reasonBytes = utf8.encode(reason ?? '');
+    if (reasonBytes.length > 123) {
+      throw ArgumentError.value(
+        reason,
+        'reason',
+        'The UTF-8 encoded close reason must not exceed 123 bytes.',
+      );
+    }
+
+    _closeWithPayload(<int>[
+      (code >> 8) & 0xFF,
+      code & 0xFF,
+      ...reasonBytes,
+    ]);
+  }
+
+  /// Performs the graceful close handshake using the supplied Close payload.
   ///
   /// State transitions: open → closing → closed
-  void close() {
+  void _closeWithPayload(List<int> closePayload) {
     if (_isManualClose) return;
 
     _isManualClose = true;
@@ -1121,7 +1158,7 @@ class RxWs {
   Future<void> _finishManualClose(Socket socket, int generation) async {
     final closeCompleter = _closeHandshakeCompleter;
     try {
-      socket.add(_buildFrame(0x8, []));
+      socket.add(_buildFrame(0x8, closePayload));
       await socket.flush().timeout(const Duration(seconds: 2));
       // Give the peer a bounded window to answer our Close frame. Capture the
       // completer so a replacement connect() cannot turn this into a null read.
