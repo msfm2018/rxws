@@ -645,9 +645,34 @@ class RxWs {
       // Control frames do not alter fragmentation state and may appear
       // between any two fragments of a data message.
       if (isControl) {
-        if (opcode == 0x8 && payload.length == 1) {
-          _failFrameProtocol(generation, 'close frame payload cannot be one byte');
-          return;
+        if (opcode == 0x8) {
+          if (payload.length == 1) {
+            _failFrameProtocol(generation, 'close frame payload cannot be one byte');
+            return;
+          }
+          if (payload.length >= 2) {
+            final statusCode = (payload[0] << 8) | payload[1];
+            final isForbiddenStatus = statusCode == 1004 ||
+                statusCode == 1005 ||
+                statusCode == 1006 ||
+                statusCode == 1015;
+            if (statusCode < 1000 || statusCode >= 5000 || isForbiddenStatus) {
+              _failFrameProtocol(
+                generation,
+                'invalid close status code $statusCode',
+              );
+              return;
+            }
+            try {
+              utf8.decode(payload.sublist(2), allowMalformed: false);
+            } on FormatException {
+              _failFrameProtocol(
+                generation,
+                'close reason is not valid UTF-8',
+              );
+              return;
+            }
+          }
         }
         _emitMessage(opcode, payload);
         if (opcode == 0x8 || generation != _connectionGeneration ||
