@@ -598,21 +598,43 @@ class RxWs {
   ///
   /// Only one flush operation runs at a time to ensure order and prevent race conditions.
   void _flush() async {
-    if (_isSending || _socket == null) return;
-    _isSending = true;
+    final socket = _socket;
+    final generation = _connectionGeneration;
+    if (_isSending || socket == null) return;
 
-    while (_sendQueue.isNotEmpty) {
-      final data = _sendQueue.removeAt(0);
-      try {
-        _socket!.add(data);
-        await _socket!.flush();
-      } catch (_) {
-        // Socket may already be closed
-        break;
+    _isSending = true;
+    try {
+      while (_sendQueue.isNotEmpty) {
+        // A flush started by an older connection must never consume frames
+        // queued for a replacement socket.
+        if (generation != _connectionGeneration ||
+            !identical(socket, _socket)) {
+          return;
+        }
+
+        final data = _sendQueue.removeAt(0);
+        socket.add(data);
+        await socket.flush();
+
+        // The socket may have been replaced while flush() was awaiting I/O.
+        if (generation != _connectionGeneration ||
+            !identical(socket, _socket)) {
+          return;
+        }
+      }
+    } catch (_) {
+      // Route send failures through the same one-shot disconnect handling.
+      if (generation == _connectionGeneration &&
+          identical(socket, _socket)) {
+        _onClose(generation);
+      }
+    } finally {
+      // An obsolete flush must not clear the sending flag of a newer flush.
+      if (generation == _connectionGeneration &&
+          identical(socket, _socket)) {
+        _isSending = false;
       }
     }
-
-    _isSending = false;
   }
 
   // =========================
