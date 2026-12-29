@@ -204,6 +204,9 @@ class RxWs {
   /// Timer limiting the HTTP Upgrade handshake after TCP connects.
   Timer? _handshakeTimeout;
 
+  /// Completes when the peer answers a locally initiated Close frame.
+  Completer<void>? _closeHandshakeCompleter;
+
   /// Timer for pong response timeout
   Timer? _pongTimeout;
 
@@ -1001,7 +1004,7 @@ class RxWs {
     if (_isManualClose) return;
 
     _isManualClose = true;
-    final generation = ++_connectionGeneration;
+    final generation = _connectionGeneration;
     final socket = _socket;
 
     _reconnectTimer?.cancel();
@@ -1016,20 +1019,30 @@ class RxWs {
     _setState(WSState.closing);
     _sendQueue.clear();
 
-    // Keep the public void API. The close frame is flushed asynchronously
-    // before the underlying socket is shut down.
-    _finishManualClose(socket, generation);
-  }
-
-  Future<void> _finishManualClose(Socket? socket, int generation) async {
-    if (socket == null) {
+    // A WebSocket Close frame is valid only after the HTTP Upgrade succeeds.
+    if (socket == null || generation != _connectionGeneration ||
+        _state != WSState.closing || _handshakeKey == null ||
+        _closeEventEmitted) {
+      try {
+        socket?.destroy();
+      } catch (_) {}
       _completeManualClose(generation);
       return;
     }
 
+    _closeHandshakeCompleter = Completer<void>();
+    _finishManualClose(socket, generation);
+  }
+
+  Future<void> _finishManualClose(Socket socket, int generation) async {
     try {
       socket.add(_buildFrame(0x8, []));
       await socket.flush().timeout(const Duration(seconds: 2));
+      // Give the peer a bounded window to answer our Close frame.
+      await _closeHandshakeCompleter!.future.timeout(
+        const Duration(seconds: 2),
+        onTimeout: () {},
+      );
       await socket.close().timeout(const Duration(seconds: 2));
     } catch (_) {
       try {
@@ -1042,17 +1055,24 @@ class RxWs {
 
   void _completeManualClose(int generation) {
     if (generation != _connectionGeneration) return;
+    final completer = _closeHandshakeCompleter;
+    if (completer != null && !completer.isCompleted) completer.complete();
+    _closeHandshakeCompleter = null;
     _setState(WSState.closed);
     _emitCloseEvent();
     _cleanup();
   }
 
   Future<void> _handlePeerClose(List<int> payload, int generation) async {
-    if (generation != _connectionGeneration ||
-        _isManualClose ||
-        _state != WSState.open) {
+    if (generation != _connectionGeneration) return;
+
+    if (_isManualClose) {
+      final completer = _closeHandshakeCompleter;
+      if (completer != null && !completer.isCompleted) completer.complete();
       return;
     }
+
+    if (_state != WSState.open) return;
 
     final socket = _socket;
     _setState(WSState.closing);
@@ -1096,7 +1116,12 @@ class RxWs {
     // Socket onDone/onError can both fire for one shutdown.
     if (_closeEventEmitted) return;
 
-    _heartbeat?.cancel();
+    final closeCompleter = _closeHandshakeCompleter;
+    if (closeCompleter != null && !closeCompleter.isCompleted) {
+      closeCompleter.complete();
+    }
+
+    _heartbeat?.
     _pongTimeout?.cancel();
 
     _emitCloseEvent();
