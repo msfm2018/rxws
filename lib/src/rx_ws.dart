@@ -1101,8 +1101,8 @@ class RxWs {
 
     _emitCloseEvent();
 
-    // 只有非主动关闭时才重连
-    if (!_isManualClose) {
+    // Reconnect only when enabled; otherwise finish the disconnect cleanup.
+    if (!_isManualClose && autoReconnect) {
       _reconnect();
     } else {
       _setState(WSState.closed);
