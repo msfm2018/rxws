@@ -928,7 +928,6 @@ class RxWs {
       // Do not schedule duplicate retries or reconnect after a manual close.
       if (!autoReconnect ||
           _isManualClose ||
-          _state == WSState.closing ||
           (_reconnectTimer?.isActive ?? false)) {
         return;
       }
