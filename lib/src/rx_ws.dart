@@ -273,6 +273,18 @@ class RxWs {
   /// );
   /// ```
   Future<void> connect(String urlString, {Map<String, String>? headers}) async {
+    // Validate caller input before replacing a live connection or entering the
+    // retry lifecycle. Invalid URLs are programming/configuration errors, not
+    // transient network failures, and must be reported to the caller.
+    final uri = Uri.parse(urlString);
+    if (uri.scheme != 'ws' && uri.scheme != 'wss') {
+      throw ArgumentError(
+          "Protocol error: URL must start with ws:// or wss://");
+    }
+    if (uri.host.isEmpty) {
+      throw ArgumentError('WebSocket URL must include a host.');
+    }
+
     final generation = ++_connectionGeneration;
 
     // A new explicit connection supersedes any socket still owned by the client.
@@ -288,13 +300,6 @@ class RxWs {
     try {
       _isManualClose = false; // 重置主动关闭标志
       _closeEventEmitted = false;
-
-      // Parse and validate the URL
-      final uri = Uri.parse(urlString);
-      if (uri.scheme != 'ws' && uri.scheme != 'wss') {
-        throw ArgumentError(
-            "Protocol error: URL must start with ws:// or wss://");
-      }
 
       // Determine if using TLS (wss) or plain (ws)
       _useTLS = (uri.scheme == 'wss');
