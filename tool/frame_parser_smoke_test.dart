@@ -108,6 +108,7 @@ class _RawPeer {
   final List<int> frames;
   final Completer<void> clientFrameSeen;
   late final StreamSubscription<Socket> subscription;
+  final sockets = <Socket>[];
 
   String get url => 'ws://127.0.0.1:${server.port}/';
 
@@ -117,6 +118,7 @@ class _RawPeer {
   }
 
   void _handleSocket(Socket socket) {
+    sockets.add(socket);
     final requestBytes = <int>[];
     var upgraded = false;
     socket.listen((data) {
@@ -158,7 +160,10 @@ class _RawPeer {
   }
 
   Future<void> close() async {
+    for (final socket in sockets) {
+      socket.destroy();
+    }
     await subscription.cancel();
-    await server.close(force: true);
+    await server.close();
   }
 }
