@@ -1,12 +1,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
-import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
-import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:http/http.dart' as http;
 import 'package:rxflare/rxflare.dart';
@@ -1046,7 +1044,7 @@ Widget chatView() {
         return Positioned.fill(
           child: IgnorePointer( // 不拦截下面的手势
             child: Container(
-              color: Colors.black.withOpacity(0.45),
+              color: Colors.black.withValues(alpha: 0.45),
               alignment: Alignment.center,
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 200),
@@ -1354,8 +1352,6 @@ Widget voiceHoldButton() {
   return Obx(() {
     final rec = chat.recording.value;
     final cancel = chat.cancelling.value;
-    final sec = chat.recordSeconds.value;
-
     // 颜色与文字（微信风格）
     Color bg;
     Color fg;
@@ -1413,7 +1409,7 @@ Widget voiceHoldButton() {
             boxShadow: rec
                 ? [
                     BoxShadow(
-                      color: bg.withOpacity(0.35),
+                      color: bg.withValues(alpha: 0.35),
                       blurRadius: 8,
                       offset: const Offset(0, 3),
                     ),
@@ -1591,7 +1587,7 @@ Widget voiceHoldButton() {
 
     return Material(
       color: selected
-          ? scheme.primaryContainer.withOpacity(0.55)
+          ? scheme.primaryContainer.withValues(alpha: 0.55)
           : Colors.transparent,
       child: InkWell(
         onTap: onTap,
@@ -1724,7 +1720,7 @@ class ImageBubble extends StatelessWidget {
                       child: Image.network(
                         url,
                         fit: BoxFit.contain,
-                        errorBuilder: (_, __, ___) => _error(),
+                        errorBuilder: (_, _, _) => _error(),
                       ),
                     ),
                   ),
