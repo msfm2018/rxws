@@ -998,9 +998,15 @@ class RxWs {
       });
     } catch (e) {
       _onErrorController.add(e);
-      // 避免异常时无限递归，改为延迟重试
+      // Keep the fallback retry cancelable, just like the normal retry path.
       if (!_isManualClose && autoReconnect) {
-        Future.delayed(const Duration(seconds: 3), _reconnect);
+        _reconnectTimer?.cancel();
+        _reconnectTimer = Timer(const Duration(seconds: 3), () {
+          _reconnectTimer = null;
+          if (!_isManualClose && autoReconnect) {
+            _reconnect();
+          }
+        });
       }
     }
   }
