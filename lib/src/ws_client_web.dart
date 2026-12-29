@@ -226,12 +226,30 @@ class WsClientWeb implements WsClient {
 
   @override
   void closeWithCode(int code, [String? reason]) {
+    // Match the browser WebSocket API's portable close-code range.
+    if (code != 1000 && (code < 3000 || code > 4999)) {
+      throw ArgumentError.value(
+        code,
+        'code',
+        'Use 1000 or an application close code from 3000 to 4999.',
+      );
+    }
+    if (utf8.encode(reason ?? '').length > 123) {
+      throw ArgumentError.value(
+        reason,
+        'reason',
+        'The UTF-8 encoded close reason must not exceed 123 bytes.',
+      );
+    }
+
     _isManualClose = true;
     _reconnectTimer?.cancel();
     _setState(WSState.closing);
     try {
       _ws?.close(code, reason ?? "");
-    } catch (_) {}
+    } catch (error) {
+      _onError.add(error);
+    }
     _cleanUpCurrentSocket();
     _setState(WSState.closed);
     _onClose.add(null);
