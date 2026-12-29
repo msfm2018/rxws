@@ -1,6 +1,7 @@
 analyzer:
   exclude:
     - build/**
+    - example/** # The example is a separate Flutter application; analyze it from its own directory.
 include: package:flutter_lints/flutter.yaml
 
 linter:
