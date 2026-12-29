@@ -741,7 +741,9 @@ class RxWs {
     _pongTimeout?.cancel();
     _pongTimeout = Timer(const Duration(seconds: 12), () {
       if (!_isManualClose) {
-        _reconnect();
+        // Treat a missed Pong like a socket-level disconnect so onClose is
+        // emitted exactly once before automatic reconnection starts.
+        _onClose(_connectionGeneration);
       }
     });
   }
