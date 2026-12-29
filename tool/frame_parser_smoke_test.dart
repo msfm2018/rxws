@@ -129,11 +129,11 @@ class _RawPeer {
 
       requestBytes.addAll(data);
       final request = latin1.decode(requestBytes, allowInvalid: true);
-      final end = request.indexOf('\\r\\n\\r\\n');
+      final end = request.indexOf('\r\n\r\n');
       if (end < 0) return;
 
       final keyMatch = RegExp(
-        r'Sec-WebSocket-Key:\\s*([^\\r\\n]+)',
+        r'Sec-WebSocket-Key:\s*([^\r\n]+)',
         caseSensitive: false,
       ).firstMatch(request);
       if (keyMatch == null) {
@@ -145,10 +145,10 @@ class _RawPeer {
               '${keyMatch.group(1)!.trim()}258EAFA5-E914-47DA-95CA-C5AB0DC85B11'))
           .bytes);
       socket.add(utf8.encode(
-        'HTTP/1.1 101 Switching Protocols\\r\\n'
-        'Upgrade: websocket\\r\\n'
-        'Connection: Upgrade\\r\\n'
-        'Sec-WebSocket-Accept: $accept\\r\\n\\r\\n',
+        'HTTP/1.1 101 Switching Protocols\r\n'
+        'Upgrade: websocket\r\n'
+        'Connection: Upgrade\r\n'
+        'Sec-WebSocket-Accept: $accept\r\n\r\n',
       ));
       if (frames.isNotEmpty) socket.add(frames);
       upgraded = true;
