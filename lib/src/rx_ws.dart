@@ -268,6 +268,14 @@ class RxWs {
   /// ```
   Future<void> connect(String urlString, {Map<String, String>? headers}) async {
     final generation = ++_connectionGeneration;
+
+    // A new explicit connection supersedes any socket still owned by the client.
+    final previousSocket = _socket;
+    _socket = null;
+    try {
+      previousSocket?.destroy();
+    } catch (_) {}
+
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
     Socket? connectingSocket;
