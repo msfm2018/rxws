@@ -60,7 +60,10 @@ Future<void> _expectHandshakeTimeout() async {
 }
 
 Future<void> _expectManualCloseFrame() async {
-  final peer = await _ClosePeer.start(sendCloseOnUpgrade: false);
+  final peer = await _ClosePeer.start(
+    sendCloseOnUpgrade: false,
+    replyToClientClose: true,
+  );
   final client = RxWs(autoReconnect: true, maxRetry: 0);
   final opened = Completer<void>();
   final closed = Completer<void>();
@@ -82,7 +85,10 @@ Future<void> _expectManualCloseFrame() async {
     if (payload.isNotEmpty) {
       throw StateError('Expected an empty manual Close payload, got $payload.');
     }
-    stdout.writeln('PASS: manual close frame is flushed before socket shutdown.');
+    if (client.state != WSState.closed) {
+      throw StateError('Client did not finish manual close handshake.');
+    }
+    stdout.writeln('PASS: manual close waits for the peer Close response.');
   } finally {
     client.close();
     await openSub.cancel();
@@ -126,12 +132,13 @@ Future<void> _expectPeerCloseReply() async {
 }
 
 class _ClosePeer {
-  _ClosePeer._(this.server, this.sendCloseOnUpgrade) {
+  _ClosePeer._(this.server, this.sendCloseOnUpgrade, this.replyToClientClose) {
     subscription = server.listen(_accept);
   }
 
   final ServerSocket server;
   final bool sendCloseOnUpgrade;
+  final bool replyToClientClose;
   final clientClosePayload = Completer<List<int>>();
   final sockets = <Socket>[];
   final _clientData = <int>[];
@@ -139,9 +146,12 @@ class _ClosePeer {
 
   String get url => 'ws://127.0.0.1:' + server.port.toString() + '/';
 
-  static Future<_ClosePeer> start({required bool sendCloseOnUpgrade}) async {
+  static Future<_ClosePeer> start({
+    required bool sendCloseOnUpgrade,
+    bool replyToClientClose = false,
+  }) async {
     final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
-    return _ClosePeer._(server, sendCloseOnUpgrade);
+    return _ClosePeer._(server, sendCloseOnUpgrade, replyToClientClose);
   }
 
   void _accept(Socket socket) {
@@ -199,6 +209,9 @@ class _ClosePeer {
     );
     if (!clientClosePayload.isCompleted) {
       clientClosePayload.complete(payload);
+      if (replyToClientClose && sockets.isNotEmpty) {
+        sockets.first.add([0x88, payload.length, ...payload]);
+      }
     }
   }
 
