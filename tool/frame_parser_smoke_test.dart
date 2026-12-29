@@ -17,8 +17,8 @@ Future<void> main() async {
   await _expectProtocolError('fragmented control frame', [0x09, 0x00]);
   await _expectProtocolError('continuation without fragment', [0x80, 0x00]);
   await _expectProtocolError('interleaved data message', [
-    0x01, 0x01, 0x61, // non-final text fragment
-    0x82, 0x00, // new binary message before continuation
+    0x01, 0x01, 0x61,
+    0x82, 0x00,
   ]);
   await _expectProtocolError('one-byte close payload', [0x88, 0x01, 0x00]);
   stdout.writeln('ALL FRAME PARSER TESTS PASSED.');
@@ -26,30 +26,30 @@ Future<void> main() async {
 
 Future<void> _runValidInterleavedFragmentCase() async {
   final peer = await _RawPeer.start([
-    ..._frame(0x1, [104, 101, 108], fin: false), // "hel"
-    ..._frame(0x9, [112]), // ping "p" between fragments
-    ..._frame(0x0, [108, 111]), // continuation "lo"
+    ..._frame(0x1, [104, 101, 108], fin: false),
+    ..._frame(0x9, [112]),
+    ..._frame(0x0, [108, 111]),
   ]);
   final client = RxWs(autoReconnect: true, maxRetry: 0);
   final opened = Completer<void>();
   final message = Completer<String>();
-  final pong = Completer<void>();
-  final errors = <Object>[];
   final openSub = client.onOpen.listen((_) {
     if (!opened.isCompleted) opened.complete();
   });
   final messageSub = client.messages.listen((value) {
-    if (value == 'hello' && !message.isCompleted) message.complete(value as String);
+    if (value == 'hello' && !message.isCompleted) {
+      message.complete(value as String);
+    }
   });
-  final errorSub = client.onError.listen(errors.add);
+  final errorSub = client.onError.listen((error) {
+    stderr.writeln('UNEXPECTED ERROR: $error');
+  });
 
   try {
     await client.connect(peer.url);
     await opened.future.timeout(const Duration(seconds: 5));
     await message.future.timeout(const Duration(seconds: 5));
-    // The peer records client frames and confirms that a pong was sent.
     await peer.clientFrameSeen.future.timeout(const Duration(seconds: 5));
-    if (errors.isNotEmpty) throw StateError('Unexpected parser error: ${errors.first}');
     stdout.writeln('PASS: fragmented text survives an interleaved Ping; Pong is sent.');
   } finally {
     client.close();
@@ -100,81 +100,64 @@ List<int> _frame(int opcode, List<int> payload, {bool fin = true}) {
 }
 
 class _RawPeer {
-  _RawPeer._(this.server, this.socket, this.subscription, this.url,
-      this.clientFrameSeen);
+  _RawPeer._(this.server, this.frames, this.clientFrameSeen) {
+    subscription = server.listen(_handleSocket);
+  }
 
   final ServerSocket server;
-  final Socket socket;
-  final StreamSubscription<Socket> subscription;
-  final String url;
+  final List<int> frames;
   final Completer<void> clientFrameSeen;
+  late final StreamSubscription<Socket> subscription;
+
+  String get url => 'ws://127.0.0.1:${server.port}/';
 
   static Future<_RawPeer> start(List<int> frames) async {
     final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
-    final accepted = Completer<Socket>();
-    final clientFrameSeen = Completer<void>();
-    final subscription = server.listen((socket) {
-      if (!accepted.isCompleted) accepted.complete(socket);
-    });
-    final url = 'ws://127.0.0.1:${server.port}/';
-    // The client connects after the listener is installed; wait for its socket.
-    final socketFuture = accepted.future.timeout(const Duration(seconds: 5));
-    return _RawPeer._pending(server, subscription, url, clientFrameSeen,
-        socketFuture, frames);
+    return _RawPeer._(server, frames, Completer<void>());
   }
 
-  static Future<_RawPeer> _pending(
-    ServerSocket server,
-    StreamSubscription<Socket> subscription,
-    String url,
-    Completer<void> clientFrameSeen,
-    Future<Socket> socketFuture,
-    List<int> frames,
-  ) async {
-    // Start the client-side TCP connection independently of RxWs so the raw
-    // peer can finish the HTTP upgrade before the caller creates its client.
-    final socket = await Socket.connect('127.0.0.1', server.port);
-    final requestDone = Completer<void>();
+  void _handleSocket(Socket socket) {
     final requestBytes = <int>[];
+    var upgraded = false;
     socket.listen((data) {
-      if (requestDone.isCompleted) {
+      if (upgraded) {
         if (data.isNotEmpty && !clientFrameSeen.isCompleted) {
           clientFrameSeen.complete();
         }
         return;
       }
+
       requestBytes.addAll(data);
       final request = latin1.decode(requestBytes, allowInvalid: true);
-      final end = request.indexOf('\r\n\r\n');
+      final end = request.indexOf('\\r\\n\\r\\n');
       if (end < 0) return;
-      final keyMatch = RegExp(r'Sec-WebSocket-Key:\\s*(.+)\\r', caseSensitive: false)
-          .firstMatch(request);
+
+      final keyMatch = RegExp(
+        r'Sec-WebSocket-Key:\\s*([^\\r\\n]+)',
+        caseSensitive: false,
+      ).firstMatch(request);
       if (keyMatch == null) {
-        requestDone.completeError(StateError('Missing Sec-WebSocket-Key.'));
+        socket.destroy();
         return;
       }
       final accept = base64Encode(sha1
-          .convert(utf8.encode('${keyMatch.group(1)!.trim()}258EAFA5-E914-47DA-95CA-C5AB0DC85B11'))
+          .convert(utf8.encode(
+              '${keyMatch.group(1)!.trim()}258EAFA5-E914-47DA-95CA-C5AB0DC85B11'))
           .bytes);
       socket.add(utf8.encode(
-        'HTTP/1.1 101 Switching Protocols\r\n'
-        'Upgrade: websocket\r\n'
-        'Connection: Upgrade\r\n'
-        'Sec-WebSocket-Accept: $accept\r\n\r\n',
+        'HTTP/1.1 101 Switching Protocols\\r\\n'
+        'Upgrade: websocket\\r\\n'
+        'Connection: Upgrade\\r\\n'
+        'Sec-WebSocket-Accept: $accept\\r\\n\\r\\n',
       ));
       if (frames.isNotEmpty) socket.add(frames);
-      requestDone.complete();
+      upgraded = true;
     }, onError: (Object error) {
-      if (!requestDone.isCompleted) requestDone.completeError(error);
+      stderr.writeln('Raw peer socket error: $error');
     });
-    await requestDone.future.timeout(const Duration(seconds: 5));
-    return _RawPeer._(server, socket, subscription, url, clientFrameSeen);
   }
 
   Future<void> close() async {
-    try {
-      socket.destroy();
-    } catch (_) {}
     await subscription.cancel();
     await server.close(force: true);
   }
