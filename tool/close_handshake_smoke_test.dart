@@ -39,7 +39,7 @@ Future<void> _expectHandshakeTimeout() async {
   });
 
   try {
-    await client.connect('ws://127.0.0.1:\${server.port}/');
+    await client.connect('ws://127.0.0.1:' + server.port.toString() + '/');
     await accepted.future.timeout(const Duration(seconds: 5));
     await error.future.timeout(const Duration(seconds: 13));
     await closed.future.timeout(const Duration(seconds: 5));
@@ -133,7 +133,7 @@ class _ClosePeer {
   final sockets = <Socket>[];
   late final StreamSubscription<Socket> subscription;
 
-  String get url => 'ws://127.0.0.1:\${server.port}/';
+  String get url => 'ws://127.0.0.1:' + server.port.toString() + '/';
 
   static Future<_ClosePeer> start({required bool sendCloseOnUpgrade}) async {
     final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
@@ -148,9 +148,9 @@ class _ClosePeer {
       if (!upgraded) {
         request.addAll(data);
         final text = latin1.decode(request, allowInvalid: true);
-        if (!text.contains('\\r\\n\\r\\n')) return;
+        if (!text.contains('\r\n\r\n')) return;
         final match = RegExp(
-          r'Sec-WebSocket-Key:\\s*([^\\r\\n]+)',
+          r'Sec-WebSocket-Key:\s*([^\r\n]+)',
           caseSensitive: false,
         ).firstMatch(text);
         if (match == null) {
@@ -159,13 +159,13 @@ class _ClosePeer {
         }
         final accept = base64Encode(sha1
             .convert(utf8.encode(
-                '\${match.group(1)!.trim()}258EAFA5-E914-47DA-95CA-C5AB0DC85B11'))
+                match.group(1)!.trim() + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'))
             .bytes);
         socket.add(utf8.encode(
-          'HTTP/1.1 101 Switching Protocols\\r\\n'
-          'Upgrade: websocket\\r\\n'
-          'Connection: Upgrade\\r\\n'
-          'Sec-WebSocket-Accept: $accept\\r\\n\\r\\n',
+          'HTTP/1.1 101 Switching Protocols\r\n'
+          'Upgrade: websocket\r\n'
+          'Connection: Upgrade\r\n'
+          'Sec-WebSocket-Accept: ' + accept + '\r\n\r\n',
         ));
         upgraded = true;
         if (sendCloseOnUpgrade) {
