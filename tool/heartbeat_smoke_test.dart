@@ -13,16 +13,20 @@ Future<void> main() async {
   final client = RxWs(autoReconnect: true, maxRetry: 3);
   final opened = Completer<void>();
   final closed = Completer<void>();
+  final secondClosed = Completer<void>();
+  final thirdOpened = Completer<void>();
   var openCount = 0;
   var closeCount = 0;
 
   final openSub = client.onOpen.listen((_) {
     openCount++;
     if (openCount == 2 && !opened.isCompleted) opened.complete();
+    if (openCount == 3 && !thirdOpened.isCompleted) thirdOpened.complete();
   });
   final closeSub = client.onClose.listen((_) {
     closeCount++;
     if (closeCount == 1 && !closed.isCompleted) closed.complete();
+    if (closeCount == 2 && !secondClosed.isCompleted) secondClosed.complete();
   });
   final errorSub = client.onError.listen((error) {
     stderr.writeln('CLIENT ERROR: $error');
@@ -45,19 +49,28 @@ Future<void> main() async {
     await opened.future.timeout(const Duration(seconds: 10));
     stdout.writeln('PASS: missing Pong triggers onClose and automatic reconnection.');
 
-    // On the replacement socket, the peer answers Ping normally.
+    // A Pong with the wrong payload must not satisfy the outstanding Ping.
     client.ping();
-    await peer.secondClientPingAnswered.future.timeout(
+    await peer.secondClientPingWrongPongSent.future.timeout(
+      const Duration(seconds: 5),
+    );
+    await secondClosed.future.timeout(const Duration(seconds: 20));
+    await thirdOpened.future.timeout(const Duration(seconds: 10));
+    stdout.writeln('PASS: a mismatched Pong does not cancel the heartbeat timeout.');
+
+    // The next connection answers with the exact Ping payload.
+    client.ping();
+    await peer.thirdClientPingAnswered.future.timeout(
       const Duration(seconds: 5),
     );
     await Future<void>.delayed(const Duration(seconds: 2));
-    if (closeCount != 1 || !client.isConnected) {
+    if (closeCount != 2 || !client.isConnected) {
       throw StateError(
-        'A valid Pong did not preserve the replacement connection '
+        'A matching Pong did not preserve the replacement connection '
         '(closeCount=$closeCount, state=${client.state}).',
       );
     }
-    stdout.writeln('PASS: a valid Pong cancels timeout on the replacement connection.');
+    stdout.writeln('PASS: a matching Pong cancels timeout on the replacement connection.');
   } finally {
     client.close();
     await openSub.cancel();
@@ -96,7 +109,8 @@ class _HeartbeatPeer {
   final sockets = <Socket>[];
   final firstClientPing = Completer<void>();
   final serverPingPong = Completer<void>();
-  final secondClientPingAnswered = Completer<void>();
+  final secondClientPingWrongPongSent = Completer<void>();
+  final thirdClientPingAnswered = Completer<void>();
   var _accepted = 0;
 
   String get url => 'ws://127.0.0.1:${server.port}/';
@@ -196,10 +210,17 @@ class _HeartbeatPeer {
           if (!firstClientPing.isCompleted) firstClientPing.complete();
           // Send a server Ping to verify the client's matching Pong response.
           socket.add(_serverFrame(0x9, [0x51, 0x52]));
+        } else if (connectionNumber == 2) {
+          final wrongPayload = List<int>.from(payload);
+          wrongPayload[0] ^= 0xFF;
+          socket.add(_serverFrame(0xA, wrongPayload));
+          if (!secondClientPingWrongPongSent.isCompleted) {
+            secondClientPingWrongPongSent.complete();
+          }
         } else {
           socket.add(_serverFrame(0xA, payload));
-          if (!secondClientPingAnswered.isCompleted) {
-            secondClientPingAnswered.complete();
+          if (!thirdClientPingAnswered.isCompleted) {
+            thirdClientPingAnswered.complete();
           }
         }
       } else if (opcode == 0xA) {
