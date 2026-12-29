@@ -382,7 +382,7 @@ class RxWs {
       return;
     }
 
-    _parseFrames();
+    _parseFrames(generation);
   }
 
   /// Completes the WebSocket handshake by validating the server's response.
@@ -446,7 +446,7 @@ class RxWs {
 
     // Parse any frames that may have been received during handshake
     if (_buffer.isNotEmpty) {
-      _parseFrames();
+      _parseFrames(generation);
     }
   }
 
@@ -489,88 +489,171 @@ class RxWs {
   /// |                     Payload Data continued ...                |
   /// +---------------------------------------------------------------+
   /// ```
-  void _parseFrames() {
-    while (true) {
+  /// Maximum accepted incoming frame/message payload (16 MiB).
+  /// This protects the client from unbounded allocations from a peer.
+  static const int _maxIncomingPayloadLength = 16 * 1024 * 1024;
+
+  /// Rejects a malformed peer frame and routes the failure through the
+  /// ordinary disconnect/reconnect lifecycle.
+  void _failFrameProtocol(int generation, String reason) {
+    if (generation != _connectionGeneration || _isManualClose) return;
+    final error = FormatException('Invalid WebSocket frame: $reason');
+    if (!_onErrorController.isClosed) _onErrorController.add(error);
+    _onClose(generation);
+  }
+
+  /// Parses server-to-client frames according to RFC 6455.
+  ///
+  /// Server frames must not be masked. Control frames are handled immediately,
+  /// including when they arrive between fragments of a data message.
+  void _parseFrames(int generation) {
+    while (generation == _connectionGeneration &&
+        _state == WSState.open &&
+        !_isManualClose) {
       if (_bufferOffset + 2 > _buffer.length) {
         _compactReceiveBuffer();
         return;
       }
 
-      int offset = _bufferOffset;
-
-      // Parse first byte: FIN + RSV + opcode
+      var offset = _bufferOffset;
       final byte1 = _buffer[offset++];
       final fin = (byte1 & 0x80) != 0;
+      final reserved = byte1 & 0x70;
       final opcode = byte1 & 0x0F;
 
-      // Parse second byte: MASK + payload length
+      if (reserved != 0) {
+        _failFrameProtocol(generation, 'RSV bits are set without an extension');
+        return;
+      }
+      if (opcode != 0x0 &&
+          opcode != 0x1 &&
+          opcode != 0x2 &&
+          opcode != 0x8 &&
+          opcode != 0x9 &&
+          opcode != 0xA) {
+        _failFrameProtocol(generation, 'reserved or unknown opcode 0x${opcode.toRadixString(16)}');
+        return;
+      }
+
       final byte2 = _buffer[offset++];
       final masked = (byte2 & 0x80) != 0;
-      int payloadLen = byte2 & 0x7F;
+      final lengthCode = byte2 & 0x7F;
+      if (masked) {
+        _failFrameProtocol(generation, 'server-to-client frames must not be masked');
+        return;
+      }
 
-      // Handle extended payload length (126 or 127)
-      if (payloadLen == 126) {
+      final isControl = opcode >= 0x8;
+      if (isControl && !fin) {
+        _failFrameProtocol(generation, 'control frames must not be fragmented');
+        return;
+      }
+
+      var payloadLength = lengthCode;
+      if (lengthCode == 126) {
         if (offset + 2 > _buffer.length) {
           _compactReceiveBuffer();
           return;
         }
-        payloadLen = (_buffer[offset++] << 8) | _buffer[offset++];
-      } else if (payloadLen == 127) {
+        payloadLength = (_buffer[offset] << 8) | _buffer[offset + 1];
+        offset += 2;
+        if (payloadLength < 126) {
+          _failFrameProtocol(generation, 'non-canonical 16-bit payload length');
+          return;
+        }
+      } else if (lengthCode == 127) {
         if (offset + 8 > _buffer.length) {
           _compactReceiveBuffer();
           return;
         }
-        payloadLen = 0;
-        for (int i = 0; i < 8; i++) {
-          payloadLen = (payloadLen << 8) | _buffer[offset++];
-        }
-      }
-
-      // Masking key (4 bytes) if present
-      List<int>? maskKey;
-      if (masked) {
-        if (offset + 4 > _buffer.length) {
-          _compactReceiveBuffer();
+        // RFC 6455 reserves the most significant bit and limits lengths to
+        // values representable by a signed 63-bit integer.
+        if ((_buffer[offset] & 0x80) != 0) {
+          _failFrameProtocol(generation, '64-bit payload length has its high bit set');
           return;
         }
-        maskKey = _buffer.sublist(offset, offset + 4);
-        offset += 4;
+        payloadLength = 0;
+        for (var i = 0; i < 8; i++) {
+          payloadLength = (payloadLength << 8) | _buffer[offset++];
+          if (payloadLength > _maxIncomingPayloadLength) {
+            _failFrameProtocol(generation, 'payload exceeds $_maxIncomingPayloadLength bytes');
+            return;
+          }
+        }
+        if (payloadLength < 65536) {
+          _failFrameProtocol(generation, 'non-canonical 64-bit payload length');
+          return;
+        }
       }
 
-      // Check if full payload is available
-      if (offset + payloadLen > _buffer.length) {
+      if (isControl && payloadLength > 125) {
+        _failFrameProtocol(generation, 'control frame payload exceeds 125 bytes');
+        return;
+      }
+      if (payloadLength > _maxIncomingPayloadLength) {
+        _failFrameProtocol(generation, 'payload exceeds $_maxIncomingPayloadLength bytes');
+        return;
+      }
+
+      if (offset + payloadLength > _buffer.length) {
         _compactReceiveBuffer();
         return;
       }
 
-      // Extract and unmask payload
-      List<int> payload = _buffer.sublist(offset, offset + payloadLen);
-      if (masked && maskKey != null) {
-        for (int i = 0; i < payload.length; i++) {
-          payload[i] ^= maskKey[i % 4];
-        }
-      }
+      final payload = _buffer.sublist(offset, offset + payloadLength);
+      _bufferOffset = offset + payloadLength;
 
-      // Advance buffer offset
-      _bufferOffset = offset + payloadLen;
-
-      // Handle fragmentation
-      if (!fin || opcode == 0x0) {
-        if (opcode != 0x0) {
-          _fragmentOpcode = opcode;
-          _fragmentBuffer = [];
+      // Control frames do not alter fragmentation state and may appear
+      // between any two fragments of a data message.
+      if (isControl) {
+        if (opcode == 0x8 && payload.length == 1) {
+          _failFrameProtocol(generation, 'close frame payload cannot be one byte');
+          return;
         }
-        _fragmentBuffer.addAll(payload);
-        if (fin) {
-          _emitMessage(_fragmentOpcode ?? opcode, _fragmentBuffer);
-          _fragmentBuffer = [];
-          _fragmentOpcode = null;
+        _emitMessage(opcode, payload);
+        if (opcode == 0x8 || generation != _connectionGeneration ||
+            _state != WSState.open) {
+          return;
         }
         continue;
       }
 
-      // Complete message received
-      _emitMessage(opcode, payload);
+      if (opcode == 0x0) {
+        if (_fragmentOpcode == null) {
+          _failFrameProtocol(generation, 'continuation frame without an active fragmented message');
+          return;
+        }
+        if (_fragmentBuffer.length + payload.length >
+            _maxIncomingPayloadLength) {
+          _failFrameProtocol(generation, 'fragmented message exceeds $_maxIncomingPayloadLength bytes');
+          return;
+        }
+        _fragmentBuffer.addAll(payload);
+        if (fin) {
+          final completedOpcode = _fragmentOpcode!;
+          final completedPayload = List<int>.from(_fragmentBuffer);
+          _fragmentBuffer.clear();
+          _fragmentOpcode = null;
+          _emitMessage(completedOpcode, completedPayload);
+        }
+        continue;
+      }
+
+      // A new text/binary frame cannot begin until the previous fragmented
+      // message has been completed.
+      if (_fragmentOpcode != null) {
+        _failFrameProtocol(generation, 'new data frame received before fragmented message completed');
+        return;
+      }
+
+      if (fin) {
+        _emitMessage(opcode, payload);
+      } else {
+        _fragmentOpcode = opcode;
+        _fragmentBuffer
+          ..clear()
+          ..addAll(payload);
+      }
     }
   }
 
