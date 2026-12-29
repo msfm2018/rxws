@@ -13,6 +13,7 @@ import 'package:rxws/src/ws_client.dart' show WSState;
 Future<void> main() async {
   await _expectHandshakeTimeout();
   await _expectManualCloseFrame();
+  await _expectManualCloseWithCodeAndReason();
   await _expectPeerCloseReply();
   stdout.writeln('ALL CLOSE/HANDSHAKE TESTS PASSED.');
 }
@@ -90,6 +91,71 @@ Future<void> _expectManualCloseFrame() async {
       throw StateError('Client did not finish manual close handshake.');
     }
     stdout.writeln('PASS: manual close waits for the peer Close response.');
+  } finally {
+    client.close();
+    await openSub.cancel();
+    await closeSub.cancel();
+    await peer.close();
+  }
+}
+
+Future<void> _expectManualCloseWithCodeAndReason() async {
+  final peer = await _ClosePeer.start(
+    sendCloseOnUpgrade: false,
+    replyToClientClose: true,
+  );
+  final client = RxWs(autoReconnect: false, maxRetry: 0);
+  final opened = Completer<void>();
+  final closed = Completer<void>();
+  final openSub = client.onOpen.listen((_) {
+    if (!opened.isCompleted) opened.complete();
+  });
+  final closeSub = client.onClose.listen((_) {
+    if (!closed.isCompleted) closed.complete();
+  });
+
+  try {
+    await client.connect(peer.url);
+    await opened.future.timeout(const Duration(seconds: 5));
+
+    var rejectedInvalidCode = false;
+    try {
+      client.closeWithCode(1006, 'must not be sent');
+    } on ArgumentError {
+      rejectedInvalidCode = true;
+    }
+    if (!rejectedInvalidCode || !client.isConnected) {
+      throw StateError('Invalid close code was not rejected before closing.');
+    }
+
+    var rejectedLongReason = false;
+    try {
+      client.closeWithCode(4001, '界' * 42);
+    } on ArgumentError {
+      rejectedLongReason = true;
+    }
+    if (!rejectedLongReason || !client.isConnected) {
+      throw StateError('Close reason over 123 UTF-8 bytes was not rejected.');
+    }
+
+    const reason = '正常结束';
+    client.closeWithCode(4001, reason);
+    final payload = await peer.clientClosePayload.future.timeout(
+      const Duration(seconds: 5),
+    );
+    await closed.future.timeout(const Duration(seconds: 5));
+
+    if (payload.length < 2 ||
+        ((payload[0] << 8) | payload[1]) != 4001 ||
+        utf8.decode(payload.sublist(2)) != reason) {
+      throw StateError('Unexpected Close payload: $payload.');
+    }
+    if (client.state != WSState.closed) {
+      throw StateError('Client did not finish close-with-code handshake.');
+    }
+    stdout.writeln(
+      'PASS: closeWithCode sends status and UTF-8 reason, and validates inputs.',
+    );
   } finally {
     client.close();
     await openSub.cancel();
