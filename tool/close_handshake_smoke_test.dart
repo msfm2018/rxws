@@ -93,7 +93,7 @@ Future<void> _expectManualCloseFrame() async {
 
 Future<void> _expectPeerCloseReply() async {
   final peer = await _ClosePeer.start(sendCloseOnUpgrade: true);
-  final client = RxWs(autoReconnect: true, maxRetry: 0);
+  final client = RxWs(autoReconnect: false, maxRetry: 0);
   final opened = Completer<void>();
   final closed = Completer<void>();
   final openSub = client.onOpen.listen((_) {
@@ -113,7 +113,10 @@ Future<void> _expectPeerCloseReply() async {
     if (payload.length != 2 || payload[0] != 0x03 || payload[1] != 0xE8) {
       throw StateError('Client did not echo the peer Close payload: $payload.');
     }
-    stdout.writeln('PASS: peer Close frame receives a matching Close response.');
+    if (client.state != WSState.closed) {
+      throw StateError('Client did not cleanly close after peer Close.');
+    }
+    stdout.writeln('PASS: peer Close is echoed and closes cleanly without auto-reconnect.');
   } finally {
     client.close();
     await openSub.cancel();
