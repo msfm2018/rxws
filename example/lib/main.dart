@@ -1766,7 +1766,7 @@ class ImageBubble extends StatelessWidget {
                 ),
               );
             },
-            errorBuilder: (_, __, ___) => _error(),
+            errorBuilder: (_, _, _) => _error(),
           ),
         ),
       ),
