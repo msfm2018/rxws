@@ -166,7 +166,7 @@ class RxWs {
   Uint8List _buffer = Uint8List(0);
 
   /// Buffer for accumulating fragmented message data
-  List<int> _fragmentBuffer = [];
+  final List<int> _fragmentBuffer = [];
 
   /// Stores the opcode of the first fragment in a fragmented message
   int? _fragmentOpcode;
