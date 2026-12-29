@@ -290,15 +290,19 @@ class RxWs {
 
     final generation = ++_connectionGeneration;
 
-    // A new explicit connection supersedes any socket still owned by the client.
-    final previousSocket = _socket;
-    _socket = null;
-    try {
-      previousSocket?.destroy();
-    } catch (_) {}
+    // A new explicit connection supersedes the entire previous connection
+    // lifecycle, not only its socket. In particular, an old async flush must
+    // not leave _isSending set and block the replacement connection's queue.
+    final closeCompleter = _closeHandshakeCompleter;
+    if (closeCompleter != null && !closeCompleter.isCompleted) {
+      closeCompleter.complete();
+    }
+    _closeHandshakeCompleter = null;
 
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
+    _cleanup();
+
     Socket? connectingSocket;
     try {
       _isManualClose = false; // 重置主动关闭标志
@@ -1059,7 +1063,14 @@ class RxWs {
     _bufferOffset = 0;
     _sendQueue.clear();
     _fragmentBuffer.clear();
+    _fragmentOpcode = null;
     _isSending = false;
+
+    final closeCompleter = _closeHandshakeCompleter;
+    if (closeCompleter != null && !closeCompleter.isCompleted) {
+      closeCompleter.complete();
+    }
+    _closeHandshakeCompleter = null;
   }
 
   // =========================
@@ -1108,14 +1119,18 @@ class RxWs {
   }
 
   Future<void> _finishManualClose(Socket socket, int generation) async {
+    final closeCompleter = _closeHandshakeCompleter;
     try {
       socket.add(_buildFrame(0x8, []));
       await socket.flush().timeout(const Duration(seconds: 2));
-      // Give the peer a bounded window to answer our Close frame.
-      await _closeHandshakeCompleter!.future.timeout(
-        const Duration(seconds: 2),
-        onTimeout: () {},
-      );
+      // Give the peer a bounded window to answer our Close frame. Capture the
+      // completer so a replacement connect() cannot turn this into a null read.
+      if (closeCompleter != null) {
+        await closeCompleter.future.timeout(
+          const Duration(seconds: 2),
+          onTimeout: () {},
+        );
+      }
       await socket.close().timeout(const Duration(seconds: 2));
     } catch (_) {
       try {
