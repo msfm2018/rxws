@@ -27,6 +27,7 @@ Future<void> main() async {
   await _expectProtocolError('out-of-range close status 999', [0x88, 0x02, 0x03, 0xE7]);
   await _expectProtocolError('out-of-range close status 5000', [0x88, 0x02, 0x13, 0x88]);
   await _expectProtocolError('invalid UTF-8 close reason', [0x88, 0x03, 0x03, 0xE8, 0xFF]);
+  await _expectProtocolError('invalid UTF-8 text payload', [0x81, 0x02, 0xC3, 0x28]);
   await _expectValidCloseStatusAndReason();
   stdout.writeln('ALL FRAME PARSER TESTS PASSED.');
 }
