@@ -652,11 +652,14 @@ class RxWs {
           }
           if (payload.length >= 2) {
             final statusCode = (payload[0] << 8) | payload[1];
-            final isForbiddenStatus = statusCode == 1004 ||
-                statusCode == 1005 ||
-                statusCode == 1006 ||
-                statusCode == 1015;
-            if (statusCode < 1000 || statusCode >= 5000 || isForbiddenStatus) {
+            final isStandardStatus = statusCode >= 1000 &&
+                statusCode <= 1014 &&
+                statusCode != 1004 &&
+                statusCode != 1005 &&
+                statusCode != 1006;
+            final isApplicationStatus =
+                statusCode >= 3000 && statusCode <= 4999;
+            if (!isStandardStatus && !isApplicationStatus) {
               _failFrameProtocol(
                 generation,
                 'invalid close status code $statusCode',
