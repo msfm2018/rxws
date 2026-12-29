@@ -131,6 +131,7 @@ class _ClosePeer {
   final bool sendCloseOnUpgrade;
   final clientClosePayload = Completer<List<int>>();
   final sockets = <Socket>[];
+  final _clientData = <int>[];
   late final StreamSubscription<Socket> subscription;
 
   String get url => 'ws://127.0.0.1:' + server.port.toString() + '/';
@@ -180,17 +181,18 @@ class _ClosePeer {
   }
 
   void _readClientClose(List<int> data) {
-    if (data.length < 6) return;
-    final opcode = data[0] & 0x0F;
-    final masked = (data[1] & 0x80) != 0;
+    _clientData.addAll(data);
+    if (_clientData.length < 6) return;
+    final opcode = _clientData[0] & 0x0F;
+    final masked = (_clientData[1] & 0x80) != 0;
     if (opcode != 0x8 || !masked) return;
 
-    final length = data[1] & 0x7F;
-    if (length > 125 || data.length < 6 + length) return;
-    final mask = data.sublist(2, 6);
+    final length = _clientData[1] & 0x7F;
+    if (length > 125 || _clientData.length < 6 + length) return;
+    final mask = _clientData.sublist(2, 6);
     final payload = List<int>.generate(
       length,
-      (i) => data[6 + i] ^ mask[i % 4],
+      (i) => _clientData[6 + i] ^ mask[i % 4],
     );
     if (!clientClosePayload.isCompleted) {
       clientClosePayload.complete(payload);
