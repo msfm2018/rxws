@@ -21,7 +21,48 @@ Future<void> main() async {
     0x82, 0x00,
   ]);
   await _expectProtocolError('one-byte close payload', [0x88, 0x01, 0x00]);
+  await _expectProtocolError('reserved close status 1005', [0x88, 0x02, 0x03, 0xED]);
+  await _expectProtocolError('reserved close status 1006', [0x88, 0x02, 0x03, 0xEE]);
+  await _expectProtocolError('reserved close status 1015', [0x88, 0x02, 0x03, 0xF7]);
+  await _expectProtocolError('out-of-range close status 999', [0x88, 0x02, 0x03, 0xE7]);
+  await _expectProtocolError('out-of-range close status 5000', [0x88, 0x02, 0x13, 0x88]);
+  await _expectProtocolError('invalid UTF-8 close reason', [0x88, 0x03, 0x03, 0xE8, 0xFF]);
+  await _expectValidCloseStatusAndReason();
   stdout.writeln('ALL FRAME PARSER TESTS PASSED.');
+}
+
+Future<void> _expectValidCloseStatusAndReason() async {
+  // 3000 is in the application/library-defined range; the reason is valid UTF-8.
+  final peer = await _RawPeer.start([0x88, 0x05, 0x0B, 0xB8, 0x4F, 0x4B, 0x21]);
+  final client = RxWs(autoReconnect: true, maxRetry: 0);
+  final opened = Completer<void>();
+  final closed = Completer<void>();
+  final error = Completer<Object>();
+  final openSub = client.onOpen.listen((_) {
+    if (!opened.isCompleted) opened.complete();
+  });
+  final closeSub = client.onClose.listen((_) {
+    if (!closed.isCompleted) closed.complete();
+  });
+  final errorSub = client.onError.listen((value) {
+    if (!error.isCompleted) error.complete(value as Object);
+  });
+
+  try {
+    await client.connect(peer.url);
+    await opened.future.timeout(const Duration(seconds: 5));
+    await closed.future.timeout(const Duration(seconds: 5));
+    if (error.isCompleted) {
+      throw StateError('Valid close status/reason produced an error: ${await error.future}');
+    }
+    stdout.writeln('PASS: accepts a valid application close status and UTF-8 reason.');
+  } finally {
+    client.close();
+    await openSub.cancel();
+    await closeSub.cancel();
+    await errorSub.cancel();
+    await peer.close();
+  }
 }
 
 Future<void> _runValidInterleavedFragmentCase() async {
