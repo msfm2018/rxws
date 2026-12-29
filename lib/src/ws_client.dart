@@ -124,23 +124,15 @@ abstract class WsClient {
   /// After closing, [onClose] will be emitted.
   void close();
 
-  /// Closes the WebSocket connection with a specific close code and optional reason.
-  /// 
-  /// The [code] parameter should be a valid WebSocket close code (e.g., 1000 for
-  /// normal closure, 1001 for going away). The optional [reason] parameter provides
-  /// a human-readable explanation for the closure.
-  /// 
-  /// Valid close codes:
-  /// - `1000`: Normal closure
-  /// - `1001`: Going away
-  /// - `1002`: Protocol error
-  /// - `1003`: Unsupported data
-  /// - `1006`: Abnormal closure
-  /// - `1008`: Policy violation
-  /// - `1009`: Message too big
-  /// - `1010`: Mandatory extension
-  /// - `1011`: Server error
-  /// 
+  /// Closes the WebSocket connection with a status code and optional reason.
+  ///
+  /// For consistent behavior on native and browser platforms, [code] must be
+  /// `1000` (normal closure) or an application/private code from `3000`
+  /// through `4999`. The UTF-8 encoded [reason] must not exceed 123 bytes.
+  ///
+  /// Codes such as `1006` describe abnormal closure and must never be sent
+  /// in a Close frame. Invalid arguments throw [ArgumentError] before closing.
+  ///
   /// Example:
   /// ```dart
   /// client.closeWithCode(1000, 'Session ended');
