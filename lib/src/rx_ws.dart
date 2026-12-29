@@ -453,6 +453,21 @@ class RxWs {
   /// Current offset position in the receive buffer
   int _bufferOffset = 0;
 
+  /// Discards bytes already consumed by the frame parser.
+  ///
+  /// Keeping only the unconsumed suffix prevents the receive buffer from
+  /// retaining the entire history of a long-lived connection.
+  void _compactReceiveBuffer() {
+    if (_bufferOffset == 0) return;
+
+    if (_bufferOffset >= _buffer.length) {
+      _buffer = Uint8List(0);
+    } else {
+      _buffer = Uint8List.sublistView(_buffer, _bufferOffset);
+    }
+    _bufferOffset = 0;
+  }
+
   /// Parses incoming WebSocket frames from the receive buffer.
   ///
   /// WebSocket frame format (RFC 6455):
@@ -476,7 +491,10 @@ class RxWs {
   /// ```
   void _parseFrames() {
     while (true) {
-      if (_bufferOffset + 2 > _buffer.length) return;
+      if (_bufferOffset + 2 > _buffer.length) {
+        _compactReceiveBuffer();
+        return;
+      }
 
       int offset = _bufferOffset;
 
@@ -492,10 +510,16 @@ class RxWs {
 
       // Handle extended payload length (126 or 127)
       if (payloadLen == 126) {
-        if (offset + 2 > _buffer.length) return;
+        if (offset + 2 > _buffer.length) {
+          _compactReceiveBuffer();
+          return;
+        }
         payloadLen = (_buffer[offset++] << 8) | _buffer[offset++];
       } else if (payloadLen == 127) {
-        if (offset + 8 > _buffer.length) return;
+        if (offset + 8 > _buffer.length) {
+          _compactReceiveBuffer();
+          return;
+        }
         payloadLen = 0;
         for (int i = 0; i < 8; i++) {
           payloadLen = (payloadLen << 8) | _buffer[offset++];
@@ -505,13 +529,19 @@ class RxWs {
       // Masking key (4 bytes) if present
       List<int>? maskKey;
       if (masked) {
-        if (offset + 4 > _buffer.length) return;
+        if (offset + 4 > _buffer.length) {
+          _compactReceiveBuffer();
+          return;
+        }
         maskKey = _buffer.sublist(offset, offset + 4);
         offset += 4;
       }
 
       // Check if full payload is available
-      if (offset + payloadLen > _buffer.length) return;
+      if (offset + payloadLen > _buffer.length) {
+        _compactReceiveBuffer();
+        return;
+      }
 
       // Extract and unmask payload
       List<int> payload = _buffer.sublist(offset, offset + payloadLen);
