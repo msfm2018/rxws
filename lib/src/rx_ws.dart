@@ -484,7 +484,7 @@ class RxWs {
     // Update state and notify listeners
     _setState(WSState.open);
     _onOpenController.add(null);
-    _startHeartbeat();
+    _startHeartbeat(generation);
 
     // Parse any frames that may have been received during handshake
     if (_buffer.isNotEmpty) {
@@ -941,11 +941,15 @@ class RxWs {
   ///
   /// The heartbeat helps detect dead connections and keeps the connection alive
   /// by sending periodic ping frames to the server.
-  void _startHeartbeat() {
+  void _startHeartbeat(int generation) {
     _heartbeat?.cancel();
     _heartbeat = Timer.periodic(const Duration(seconds: 25), (_) {
-      if (_state == WSState.open && !_isManualClose) {
-        ping(); // 发送协议级 Ping
+      // A timer belongs to the connection that created it. Even if a canceled
+      // callback was already queued, it must not ping a replacement socket.
+      if (generation == _connectionGeneration &&
+          _state == WSState.open &&
+          !_isManualClose) {
+        ping();
       }
     });
   }
