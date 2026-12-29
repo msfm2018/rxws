@@ -674,7 +674,7 @@ class RxWs {
             }
           }
         }
-        _emitMessage(opcode, payload);
+        _emitMessage(opcode, payload, generation);
         if (opcode == 0x8 || generation != _connectionGeneration ||
             _state != WSState.open) {
           return;
@@ -698,7 +698,7 @@ class RxWs {
           final completedPayload = List<int>.from(_fragmentBuffer);
           _fragmentBuffer.clear();
           _fragmentOpcode = null;
-          _emitMessage(completedOpcode, completedPayload);
+          _emitMessage(completedOpcode, completedPayload, generation);
         }
         continue;
       }
@@ -711,7 +711,7 @@ class RxWs {
       }
 
       if (fin) {
-        _emitMessage(opcode, payload);
+        _emitMessage(opcode, payload, generation);
       } else {
         _fragmentOpcode = opcode;
         _fragmentBuffer
@@ -730,14 +730,16 @@ class RxWs {
   /// - 0x9: Ping frame → responds with pong
   /// - 0xA: Pong frame → cancels pong timeout
   /// 处理收到的帧（在 _emitMessage 中）
-  void _emitMessage(int opcode, List<int> payload) {
+  void _emitMessage(int opcode, List<int> payload, int generation) {
+    if (generation != _connectionGeneration || _isManualClose) return;
+
     switch (opcode) {
       case 0x1: // Text
         try {
           final text = utf8.decode(payload, allowMalformed: false);
           _messageController.add(text);
-        } catch (_) {
-          close();
+        } on FormatException {
+          _failFrameProtocol(generation, 'text message payload is not valid UTF-8');
         }
         break;
 
@@ -746,7 +748,7 @@ class RxWs {
         break;
 
       case 0x8: // Close
-        _handlePeerClose(payload, _connectionGeneration);
+        _handlePeerClose(payload, generation);
         break;
 
       case 0x9: // 收到服务器的 Ping → 立即回 Pong
