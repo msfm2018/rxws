@@ -290,6 +290,5 @@
 /// - **GitHub**: https://github.com/msfm2018/rxws
 /// - **Pub.dev**: https://pub.dev/packages/rxws
 /// - **Issues**: https://github.com/msfm2018/rxws/issues
-library rxws;
 export 'src/ws_client_factory.dart';
 export 'src/ws_client.dart';
