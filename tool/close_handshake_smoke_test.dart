@@ -211,7 +211,7 @@ class _ClosePeer {
   final _clientData = <int>[];
   late final StreamSubscription<Socket> subscription;
 
-  String get url => 'ws://127.0.0.1:' + server.port.toString() + '/';
+  String get url => 'ws://127.0.0.1:${server.port}/';
 
   static Future<_ClosePeer> start({
     required bool sendCloseOnUpgrade,
