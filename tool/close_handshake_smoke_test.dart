@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 import 'package:rxws/src/rx_ws.dart';
+import 'package:rxws/src/ws_client.dart' show WSState;
 
 /// Verifies handshake timeout and both directions of the WebSocket close
 /// handshake using local raw TCP peers.
@@ -39,7 +40,7 @@ Future<void> _expectHandshakeTimeout() async {
   });
 
   try {
-    await client.connect('ws://127.0.0.1:' + server.port.toString() + '/');
+    await client.connect('ws://127.0.0.1:${server.port}/');
     await accepted.future.timeout(const Duration(seconds: 5));
     await error.future.timeout(const Duration(seconds: 13));
     await closed.future.timeout(const Duration(seconds: 5));
@@ -173,13 +174,13 @@ class _ClosePeer {
         }
         final accept = base64Encode(sha1
             .convert(utf8.encode(
-                match.group(1)!.trim() + '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'))
+                '${match.group(1)!.trim()}258EAFA5-E914-47DA-95CA-C5AB0DC85B11'))
             .bytes);
         socket.add(utf8.encode(
           'HTTP/1.1 101 Switching Protocols\r\n'
           'Upgrade: websocket\r\n'
           'Connection: Upgrade\r\n'
-          'Sec-WebSocket-Accept: ' + accept + '\r\n\r\n',
+          'Sec-WebSocket-Accept: $accept\r\n\r\n',
         ));
         upgraded = true;
         if (sendCloseOnUpgrade) {
