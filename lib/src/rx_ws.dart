@@ -1006,6 +1006,7 @@ class RxWs {
     _isManualClose = true;
     final generation = _connectionGeneration;
     final socket = _socket;
+    final wasOpen = _state == WSState.open;
 
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
@@ -1020,9 +1021,8 @@ class RxWs {
     _sendQueue.clear();
 
     // A WebSocket Close frame is valid only after the HTTP Upgrade succeeds.
-    if (socket == null || generation != _connectionGeneration ||
-        _state != WSState.closing || _handshakeKey == null ||
-        _closeEventEmitted) {
+    if (socket == null || !wasOpen ||
+        generation != _connectionGeneration || _closeEventEmitted) {
       try {
         socket?.destroy();
       } catch (_) {}
