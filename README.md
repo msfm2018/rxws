@@ -1,412 +1,191 @@
 # rxws
 
-A reliable, cross-platform WebSocket client for Dart & Flutter.
-
-## Features
-
-- ✅ **Cross-platform support** (Android, iOS, macOS, Windows, Linux, Web)
-- ✅ **Auto-reconnection** with exponential backoff retry strategy
-- ✅ **Heartbeat & ping/pong** mechanism to detect dead connections
-- ✅ **Simple stream-based API** with Dart async/await support
-- ✅ **Text & JSON message support** for easy data transmission
-- ✅ **Clean error handling** with comprehensive error streams
-- ✅ **RFC 6455 compliant** WebSocket implementation
-- ✅ **Message fragmentation** automatic handling
-- ✅ **Backpressure support** for reliable message queuing
-- ✅ **Custom HTTP headers** support for authentication and custom handshakes
-
-## Getting Started
-
-### Installation
-
-Add `rxws` to your `pubspec.yaml`:
+A reliable, cross-platform WebSocket client for **Dart and Flutter**.
 
 ```yaml
 dependencies:
-  rxws: ^1.1.3
+  rxws: ^2.0.0
 ```
 
-Then run:
+Install with `dart pub get`.
 
-```bash
-flutter pub get
-```
+## Features
 
-### Basic Usage
+- One package for Dart VM, Dart CLI/server, Flutter native, and web.
+- No Flutter SDK dependency in the published package.
+- Automatic reconnection with exponential backoff and configurable retry limits.
+- Native WebSocket Ping/Pong heartbeat.
+- Unified stream-based API for connection events, messages, errors, and state changes.
+- Text, JSON, and binary messaging.
+- Graceful close handshake with close-code and reason validation.
+- RFC 6455 frame handling, including fragmentation and protocol validation.
+- Native send queue/backpressure handling.
+
+## Platform support
+
+| Target | Implementation |
+| --- | --- |
+| Dart CLI / server | Native `dart:io` implementation |
+| Flutter Android / iOS | Native `dart:io` implementation |
+| Flutter Windows / macOS / Linux | Native `dart:io` implementation |
+| Dart web / Flutter web | Browser WebSocket API via `package:web` |
+
+The package selects the implementation at compile time. Application code uses the same `WsClient` API on every platform.
+
+## Quick start
 
 ```dart
 import 'package:rxws/rxws.dart';
 
-void connect() async {
+Future<void> main() async {
   final client = createWsClient();
 
-  // Listen for connection established
   client.onOpen.listen((_) {
     print('Connected');
     client.send('Hello WebSocket');
   });
 
-  // Listen for incoming messages
   client.onMessage.listen((message) {
     print('Received: $message');
   });
 
-  // Listen for disconnection
+  client.onError.listen((error) {
+    print('WebSocket error: $error');
+  });
+
   client.onClose.listen((_) {
     print('Disconnected');
   });
 
-  // Listen for errors
-  client.onError.listen((error) {
-    print('Error: $error');
-  });
-
-  // Listen for state changes
   client.onState.listen((state) {
     print('State: $state');
   });
 
-  // Establish connection
-  await client.connect('wss://echo.websocket.org');
+  await client.connect('ws://127.0.0.1:8080/ws');
 }
 ```
 
-## API Reference
+## API
 
-### WsClient Interface
-
-The main public interface that abstracts platform-specific implementations.
-
-#### Creating a Client
+### Connect
 
 ```dart
 final client = createWsClient();
+await client.connect('ws://localhost:8080/ws');
 ```
 
-#### Connection Management
+Both `ws://` and `wss://` URLs are supported.
+
+### Custom headers
+
+Custom handshake headers are supported by the native `dart:io` implementation:
 
 ```dart
-// Connect to WebSocket server
-await client.connect('wss://example.com/ws');
-
-// Connect with custom headers (e.g., for authentication)
 await client.connect(
-  'wss://example.com/ws',
-  headers: {'Authorization': 'Bearer your-token'}
+  'ws://localhost:8080/ws',
+  headers: {'Authorization': 'Bearer your-token'},
 );
+```
 
-// Check connection status
-if (client.isConnected) {
-  print('Connected!');
-}
+**Browser limitation:** the browser WebSocket API does not allow applications to set arbitrary handshake headers. Use an authentication mechanism supported by your server and browser environment, such as secure cookies or an application-level authentication message.
 
-// Close connection
+### Send messages
+
+```dart
+client.send('Hello server');
+client.sendJson({
+  'type': 'subscribe',
+  'channel': 'updates',
+});
+```
+
+### Receive messages
+
+```dart
+client.onMessage.listen((message) {
+  if (message is String) {
+    print('Text: $message');
+  } else {
+    print('Binary message: $message');
+  }
+});
+```
+
+### Connection state
+
+`onState` emits one of `WSState.connecting`, `WSState.open`, `WSState.closing`, or `WSState.closed`.
+
+### Close the connection
+
+```dart
 client.close();
-
-// Close with WebSocket close code
 client.closeWithCode(1000, 'Normal closure');
 ```
 
-#### Sending Messages
+For consistent behavior across native and browser platforms, `WsClient.closeWithCode` accepts `1000` or application/private codes from `3000` through `4999`. The UTF-8 encoded reason must not exceed 123 bytes. Invalid arguments throw `ArgumentError`. Codes such as `1006` describe abnormal closure and must not be sent in a Close frame.
 
-```dart
-// Send text message
-client.send('Hello Server');
+## Reconnection and heartbeat
 
-// Send JSON message
-client.sendJson({
-  'action': 'subscribe',
-  'channel': 'updates',
-  'timestamp': DateTime.now().toIso8601String(),
-});
-```
+The native implementation includes automatic reconnection with exponential backoff and a configurable maximum retry count. It also sends WebSocket Ping frames and checks for the matching Pong response to detect dead connections.
 
-#### Event Streams
+Browsers do not expose control over WebSocket Ping/Pong frames to application code. The web implementation is therefore subject to browser WebSocket API behavior and restrictions.
 
-```dart
-// Connection opened
-client.onOpen.listen((_) {
-  print('Connected');
-});
-
-// Incoming messages (String or binary data)
-client.onMessage.listen((message) {
-  if (message is String) {
-    print('Text: $message');
-  } else {
-    print('Binary: ${message.length} bytes');
-  }
-});
-
-// Connection closed
-client.onClose.listen((_) {
-  print('Disconnected');
-});
-
-// Errors during connection lifecycle
-client.onError.listen((error) {
-  print('Error: $error');
-});
-
-// Connection state changes
-client.onState.listen((state) {
-  switch (state) {
-    case WSState.connecting:
-      print('Connecting...');
-      break;
-    case WSState.open:
-      print('Connected');
-      break;
-    case WSState.closing:
-      print('Closing...');
-      break;
-    case WSState.closed:
-      print('Closed');
-      break;
-  }
-});
-```
-
-### WSState Enum
-
-Represents the connection state lifecycle:
-
-- **`WSState.closed`** - Connection is closed (initial state)
-- **`WSState.connecting`** - Connection attempt in progress
-- **`WSState.open`** - Connection established and ready for communication
-- **`WSState.closing`** - Graceful close in progress
-
-## Advanced Usage
-
-### Error Handling
-
-```dart
-client.onError.listen((error) {
-  if (error is SocketException) {
-    print('Network error: ${error.message}');
-  } else {
-    print('WebSocket error: $error');
-  }
-});
-```
-
-### Automatic Reconnection
-
-The library includes built-in automatic reconnection with exponential backoff:
-
-- Initial retry delay: 1 second
-- Exponential backoff: Each retry doubles the delay (1s → 2s → 4s → 8s...)
-- Max retries: 10 attempts (configurable)
-- After max retries: Connection stops attempting
-
-For lower-level control, use `RxWs` directly:
+For lower-level configuration, use `RxWs`:
 
 ```dart
 import 'package:rxws/src/rx_ws.dart';
 
-final rxWs = RxWs(
-  autoReconnect: true,  // Enable auto-reconnection
-  maxRetry: 5,          // Max 5 retry attempts
+final socket = RxWs(
+  autoReconnect: true,
+  maxRetry: 5,
 );
 
-await rxWs.connect('wss://example.com/ws');
-
-rxWs.onOpen.listen((_) => print('Connected'));
-rxWs.messages.listen((msg) => print('Message: $msg'));
-rxWs.states.listen((state) => print('State: $state'));
+await socket.connect('ws://localhost:8080/ws');
 ```
 
-### Sending Binary Data
+## Migration from 1.x to 2.0
 
-```dart
-import 'package:rxws/src/rx_ws.dart';
+Version 2.0 removes the Flutter SDK dependency from the package itself, allowing pure Dart applications to use `rxws` without adding Flutter to their toolchain.
 
-final rxWs = RxWs();
-await rxWs.connect('wss://example.com/ws');
+Update the dependency:
 
-// Send binary data
-rxWs.sendBinary([0x01, 0x02, 0x03, 0x04]);
-
-// Receive binary or text
-rxWs.messages.listen((message) {
-  if (message is String) {
-    print('Text: $message');
-  } else {
-    // message is Uint8List
-    print('Binary data received: ${message.length} bytes');
-  }
-});
+```yaml
+dependencies:
+  rxws: ^2.0.0
 ```
 
-### Heartbeat and Ping/Pong
+Review these behavior and platform notes when upgrading:
 
-The library automatically sends ping frames every 10 seconds to keep the connection alive and detect dead connections. If no pong response is received within 5 seconds, the connection is considered dead and reconnection is triggered.
+- `WsClient.closeWithCode` validates codes consistently across native and web targets: use `1000` or `3000–4999`.
+- Arbitrary handshake headers are available on native targets, but restricted by browsers.
+- Browser applications cannot directly send or observe WebSocket control Ping/Pong frames.
+- Flutter applications can continue to depend on the package normally.
 
-For manual control with `RxWs`:
+## Example application
 
-```dart
-final rxWs = RxWs();
-await rxWs.connect('wss://example.com/ws');
+The `example/` directory contains a separate Flutter application. It is not a dependency of the published package. Run its checks from that directory:
 
-// Send manual ping
-rxWs.ping();
+```bash
+cd example
+flutter pub get
+flutter analyze
 ```
 
-### Custom Headers
+## Development checks
 
-```dart
-await client.connect(
-  'wss://api.example.com/ws',
-  headers: {
-    'Authorization': 'Bearer eyJhbGc...',
-    'User-Agent': 'MyApp/1.0',
-    'X-Custom-Header': 'custom-value',
-  },
-);
+From the package root:
+
+```bash
+dart pub get
+dart analyze
 ```
 
-### JSON Message Handling
+The `tool/` directory contains executable smoke tests for connection lifecycle, reconnection, frame parsing, heartbeat, close handshake, and related edge cases. Run an individual test with:
 
-```dart
-// Send JSON
-client.sendJson({
-  'type': 'subscribe',
-  'data': {
-    'channel': 'prices',
-    'symbols': ['BTC', 'ETH'],
-  },
-});
-
-// Receive and parse JSON
-client.onMessage.listen((message) {
-  if (message is String) {
-    final data = jsonDecode(message);
-    print('Received: $data');
-  }
-});
+```bash
+dart run tool/close_handshake_smoke_test.dart
 ```
-
-## WebSocket Close Codes
-
-Standard WebSocket close codes:
-
-- **`1000`** - Normal closure (most common)
-- **`1001`** - Going away (endpoint is going down)
-- **`1002`** - Protocol error
-- **`1003`** - Unsupported data
-- **`1006`** - Abnormal closure (connection lost)
-- **`1008`** - Policy violation
-- **`1009`** - Message too big
-- **`1010`** - Mandatory extension (server requires extension)
-- **`1011`** - Server error
-
-Example:
-
-```dart
-client.closeWithCode(1000, 'Normal session end');
-```
-
-## Platform-Specific Details
-
-### Android & iOS
-
-- Uses native `dart:io` Socket implementation
-- Full support for wss:// (TLS/SSL)
-- Automatic certificate validation
-- Battery-efficient with built-in timeouts
-
-### macOS, Windows, Linux
-
-- Uses native `dart:io` Socket implementation
-- Complete RFC 6455 compliance
-- High-performance frame parsing
-
-### Web
-
-- Uses browser WebSocket API (via `package:web`)
-- Automatic CORS handling
-- Browser security restrictions apply
-- Same API as native platforms
-
-## Troubleshooting
-
-### Connection Fails Immediately
-
-1. Check the WebSocket URL format (must start with `ws://` or `wss://`)
-2. Verify the server is running and accessible
-3. Check firewall and network connectivity
-4. For `wss://`, ensure SSL certificate is valid
-
-```dart
-try {
-  await client.connect('wss://example.com/ws');
-} catch (e) {
-  print('Connection failed: $e');
-}
-```
-
-### Messages Not Received
-
-1. Verify connection is in `WSState.open` state
-2. Check that the server is sending messages
-3. Ensure onMessage listener is attached before connecting
-4. Check the error stream for any errors
-
-```dart
-// Always listen before connecting
-client.onMessage.listen((msg) => print('Got: $msg'));
-await client.connect('wss://example.com/ws');
-```
-
-### Connection Drops Frequently
-
-1. Check your network connectivity
-2. Verify server stability (check server logs)
-3. Increase `maxRetry` if needed
-4. Check for network timeouts or proxy issues
-
-```dart
-import 'package:rxws/src/rx_ws.dart';
-
-final rxWs = RxWs(maxRetry: 15); // More retries
-await rxWs.connect('wss://example.com/ws');
-```
-
-### High CPU/Memory Usage
-
-1. Verify you're not receiving too many large messages
-2. Process messages efficiently in listeners
-3. Use unsubscribe patterns to clean up listeners
-
-```dart
-final subscription = client.onMessage.listen((msg) => processMessage(msg));
-
-// Clean up when done
-subscription.cancel();
-```
-
-## Performance Tips
-
-1. **Reuse clients** - Don't create a new client for each connection; reuse the same instance
-2. **Batch messages** - Send multiple messages in one batch instead of individual sends
-3. **Use binary for large data** - Binary frames are more efficient than JSON for large payloads
-4. **Monitor connection state** - Use the state stream to make decisions about message sending
-
-## Supported Dart Versions
-
-- Dart 3.0.6 and above
-- Flutter 1.17.0 and above
 
 ## License
 
-[Include your license information here]
-
-## Contributing
-
-Contributions are welcome! Please feel free to submit issues and pull requests.
-
-## Support
-
-For issues, feature requests, or questions:
-- GitHub Issues: [https://github.com/msfm2018/rxws/issues](https://github.com/msfm2018/rxws/issues)
-- GitHub Discussions: [https://github.com/msfm2018/rxws/discussions](https://github.com/msfm2018/rxws/discussions)
+MIT. See [LICENSE](LICENSE).
