@@ -210,6 +210,9 @@ class RxWs {
   /// Timer for pong response timeout
   Timer? _pongTimeout;
 
+  /// Payload of the currently outstanding client Ping, if any.
+  List<int>? _pendingPongPayload;
+
   // Connection information
 
   /// Remote host address
@@ -758,9 +761,13 @@ class RxWs {
         _enqueue(_buildFrame(0xA, payload)); // 回相同 payload 的 Pong（RFC 要求）
         break;
 
-      case 0xA: // 收到 Pong → 取消超时
-        _pongTimeout?.cancel();
-        _pongTimeout = null;
+      case 0xA: // Only the matching Pong satisfies the outstanding Ping.
+        final expected = _pendingPongPayload;
+        if (expected != null && _listEquals(payload, expected)) {
+          _pongTimeout?.cancel();
+          _pongTimeout = null;
+          _pendingPongPayload = null;
+        }
         break;
     }
   }
@@ -863,8 +870,15 @@ class RxWs {
   /// ```
   void ping() {
     if (_state != WSState.open) return;
-    _enqueue(_buildFrame(0x9, [])); // 空 payload 的 Ping
-    _startPongTimeout();
+    // Use a per-Ping nonce so an unsolicited or stale Pong cannot satisfy
+    // the heartbeat check for this request.
+    final payload = List<int>.generate(
+      8,
+      (_) => Random.secure().nextInt(256),
+    );
+    _pendingPongPayload = payload;
+    _enqueue(_buildFrame(0x9, payload));
+    _startPongTimeout(_connectionGeneration, payload);
   }
 
   /// Constructs a WebSocket frame with proper encoding.
@@ -936,20 +950,30 @@ class RxWs {
     });
   }
 
-  /// Starts a timeout waiting for pong response (12 second timeout).
+  /// Starts a generation-bound timeout for the matching Pong (12 seconds).
   ///
-  /// If no pong is received within 12 seconds, the connection is considered dead
-  /// and reconnection is triggered.
-  /// 启动 Pong 超时检测（12 秒内没收到 Pong 就重连）
-  void _startPongTimeout() {
+  /// A timeout from an older connection must never close a replacement socket.
+  void _startPongTimeout(int generation, List<int> expectedPayload) {
     _pongTimeout?.cancel();
     _pongTimeout = Timer(const Duration(seconds: 12), () {
-      if (!_isManualClose) {
-        // Treat a missed Pong like a socket-level disconnect so onClose is
-        // emitted exactly once before automatic reconnection starts.
-        _onClose(_connectionGeneration);
+      if (generation != _connectionGeneration ||
+          _isManualClose ||
+          !identical(_pendingPongPayload, expectedPayload)) {
+        return;
       }
+      _pendingPongPayload = null;
+      // Treat a missed Pong like a socket-level disconnect so onClose is
+      // emitted exactly once before automatic reconnection starts.
+      _onClose(generation);
     });
+  }
+
+  bool _listEquals(List<int> a, List<int> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
   }
 
   // =========================
@@ -1022,6 +1046,7 @@ class RxWs {
     _handshakeTimeout = null;
     _heartbeat = null;
     _pongTimeout = null;
+    _pendingPongPayload = null;
     try {
       _socket?.destroy();
     } catch (_) {}
@@ -1059,6 +1084,7 @@ class RxWs {
     _pongTimeout?.cancel();
     _heartbeat = null;
     _pongTimeout = null;
+    _pendingPongPayload = null;
 
     _setState(WSState.closing);
     _sendQueue.clear();
