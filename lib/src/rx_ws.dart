@@ -98,6 +98,9 @@ class RxWs {
   /// The underlying socket connection
   Socket? _socket;
 
+  /// Monotonically increasing token used to isolate callbacks from old sockets.
+  int _connectionGeneration = 0;
+
   /// Current connection state
   WSState _state = WSState.closed;
 
@@ -264,8 +267,10 @@ class RxWs {
   /// );
   /// ```
   Future<void> connect(String urlString, {Map<String, String>? headers}) async {
+    final generation = ++_connectionGeneration;
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
+    Socket? connectingSocket;
     try {
       _isManualClose = false; // 重置主动关闭标志
       _closeEventEmitted = false;
@@ -297,10 +302,17 @@ class RxWs {
       _setState(WSState.connecting);
 
       // Connect via Socket or SecureSocket based on TLS requirement
-      _socket = await (_useTLS
+      connectingSocket = await (_useTLS
               ? SecureSocket.connect(_host, _port)
               : Socket.connect(_host, _port))
           .timeout(const Duration(seconds: 10));
+
+      // A newer connect()/close() may have superseded this pending attempt.
+      if (generation != _connectionGeneration || _isManualClose) {
+        connectingSocket.destroy();
+        return;
+      }
+      _socket = connectingSocket;
 
       // Generate a cryptographically secure 16-byte handshake key.
       final key = base64Encode(
@@ -322,11 +334,17 @@ class RxWs {
           '$headerStr'
           '\r\n';
 
-      _socket!.add(utf8.encode(request));
+      connectingSocket.add(utf8.encode(request));
 
-      // Listen for incoming data
-      _socket!.listen(_onData, onDone: _onClose, onError: (_) => _onClose());
-    } catch (_) {
+      // Every callback is bound to the socket generation that created it.
+      connectingSocket.listen(
+        (data) => _onData(data, generation),
+        onDone: () => _onClose(generation),
+        onError: (_) => _onClose(generation),
+      );
+    } catch (error) {
+      if (generation != _connectionGeneration || _isManualClose) return;
+      if (!_onErrorController.isClosed) _onErrorController.add(error);
       _reconnect();
     }
   }
@@ -347,11 +365,12 @@ class RxWs {
   ///
   /// During handshake phase, validates the WebSocket upgrade response.
   /// After connection is established, parses incoming WebSocket frames.
-  void _onData(Uint8List data) {
+  void _onData(Uint8List data, int generation) {
+    if (generation != _connectionGeneration || _isManualClose) return;
     _buffer = Uint8List.fromList([..._buffer, ...data]);
 
     if (_state == WSState.connecting) {
-      _tryCompleteHandshake();
+      _tryCompleteHandshake(generation);
       return;
     }
 
@@ -366,7 +385,8 @@ class RxWs {
   ///
   /// If validation succeeds, transitions to WSState.open and starts heartbeat.
   /// If validation fails, triggers reconnection attempt.
-  void _tryCompleteHandshake() {
+  void _tryCompleteHandshake(int generation) {
+    if (generation != _connectionGeneration || _isManualClose) return;
     final str = utf8.decode(_buffer, allowMalformed: true);
     final headerEndIndex = str.indexOf("\r\n\r\n");
 
@@ -739,6 +759,9 @@ class RxWs {
         return;
       }
 
+      // Invalidate every callback belonging to the failed socket before cleanup.
+      ++_connectionGeneration;
+
       // Clean up all old resources
       _cleanup();
 
@@ -805,6 +828,7 @@ class RxWs {
     if (_isManualClose && _closeEventEmitted) return;
 
     _isManualClose = true; // 关键：标记为主动关闭
+    ++_connectionGeneration; // Ignore any callbacks still queued by the old socket.
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
     _setState(WSState.closing);
@@ -830,7 +854,10 @@ class RxWs {
   ///
   /// This is called when the socket reports it's done (connection lost),
   /// as opposed to [close()] which is user-initiated.
-  void _onClose() {
+  void _onClose(int generation) {
+    // Ignore late close notifications from sockets superseded by a newer attempt.
+    if (generation != _connectionGeneration) return;
+
     // Socket onDone/onError can both fire for one shutdown.
     if (_closeEventEmitted) return;
 
