@@ -1,10 +1,11 @@
+include: package:lints/recommended.yaml
+
 analyzer:
   exclude:
     - build/**
     - example/** # The example is a separate Flutter application; analyze it from its own directory.
-include: package:flutter_lints/flutter.yaml
 
 linter:
   rules:
     public_member_api_docs: false
-    require_trailing_commas: false   # 可选，提高代码风格
+    require_trailing_commas: false
