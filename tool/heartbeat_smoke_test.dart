@@ -30,7 +30,6 @@ Future<void> main() async {
 
   try {
     await client.connect(peer.url);
-    await peer.connectionCount.future.timeout(const Duration(seconds: 5));
     // Wait for the first successful connection.
     await _waitFor(() => openCount == 1, const Duration(seconds: 5));
 
@@ -95,7 +94,6 @@ class _HeartbeatPeer {
   final ServerSocket server;
   late final StreamSubscription<Socket> subscription;
   final sockets = <Socket>[];
-  final connectionCount = Completer<void>();
   final firstClientPing = Completer<void>();
   final serverPingPong = Completer<void>();
   final secondClientPingAnswered = Completer<void>();
@@ -111,9 +109,6 @@ class _HeartbeatPeer {
   void _accept(Socket socket) {
     sockets.add(socket);
     final connectionNumber = ++_accepted;
-    if (connectionNumber == 2 && !connectionCount.isCompleted) {
-      connectionCount.complete();
-    }
 
     final request = <int>[];
     final frameBuffer = <int>[];
