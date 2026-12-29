@@ -201,6 +201,9 @@ class RxWs {
   /// Timer for periodic heartbeat pings
   Timer? _heartbeat;
 
+  /// Timer limiting the HTTP Upgrade handshake after TCP connects.
+  Timer? _handshakeTimeout;
+
   /// Timer for pong response timeout
   Timer? _pongTimeout;
 
@@ -343,6 +346,20 @@ class RxWs {
           '\r\n';
 
       connectingSocket.add(utf8.encode(request));
+      _handshakeTimeout?.cancel();
+      _handshakeTimeout = Timer(const Duration(seconds: 10), () {
+        if (generation != _connectionGeneration ||
+            _state != WSState.connecting ||
+            _isManualClose) {
+          return;
+        }
+        if (!_onErrorController.isClosed) {
+          _onErrorController.add(
+            TimeoutException('WebSocket handshake timed out after 10 seconds.'),
+          );
+        }
+        _onClose(generation);
+      });
 
       // Every callback is bound to the socket generation that created it.
       connectingSocket.listen(
@@ -385,6 +402,15 @@ class RxWs {
     _parseFrames(generation);
   }
 
+  /// Reports a failed HTTP Upgrade and enters the normal disconnect lifecycle.
+  void _failHandshake(int generation, String reason) {
+    if (generation != _connectionGeneration || _isManualClose) return;
+    if (!_onErrorController.isClosed) {
+      _onErrorController.add(FormatException('WebSocket handshake failed: $reason'));
+    }
+    _onClose(generation);
+  }
+
   /// Completes the WebSocket handshake by validating the server's response.
   ///
   /// Validates:
@@ -404,7 +430,7 @@ class RxWs {
 
     // Validate HTTP 101 response
     if (!headerPart.contains("101 Switching Protocols")) {
-      _reconnect();
+      _failHandshake(generation, 'server did not return HTTP 101');
       return;
     }
 
@@ -413,7 +439,7 @@ class RxWs {
         caseSensitive: false);
     final match = acceptPattern.firstMatch(headerPart);
     if (match == null) {
-      _reconnect();
+      _failHandshake(generation, 'missing Sec-WebSocket-Accept header');
       return;
     }
 
@@ -424,7 +450,7 @@ class RxWs {
         .bytes);
 
     if (serverAccept != expectedAccept) {
-      _reconnect();
+      _failHandshake(generation, 'invalid Sec-WebSocket-Accept header');
       return;
     }
 
@@ -435,6 +461,9 @@ class RxWs {
     } else {
       _buffer = Uint8List(0);
     }
+
+    _handshakeTimeout?.cancel();
+    _handshakeTimeout = null;
 
     // Reset retry count only after the WebSocket handshake succeeds.
     _retry = 0;
@@ -682,7 +711,7 @@ class RxWs {
         break;
 
       case 0x8: // Close
-        close();
+        _handlePeerClose(payload, _connectionGeneration);
         break;
 
       case 0x9: // 收到服务器的 Ping → 立即回 Pong
@@ -839,7 +868,7 @@ class RxWs {
     }
 
     // Generate random 4-byte masking key
-    final maskKey = List.generate(4, (_) => Random().nextInt(256));
+    final maskKey = List.generate(4, (_) => Random.secure().nextInt(256));
     frame.addAll(maskKey);
 
     // Mask payload: XOR each byte with corresponding masking key byte
@@ -944,6 +973,8 @@ class RxWs {
   void _cleanup() {
     _heartbeat?.cancel();
     _pongTimeout?.cancel();
+    _handshakeTimeout?.cancel();
+    _handshakeTimeout = null;
     _heartbeat = null;
     _pongTimeout = null;
     try {
@@ -968,22 +999,82 @@ class RxWs {
   ///
   /// State transitions: open → closing → closed
   void close() {
-    // Make close() idempotent: callers may invoke it during explicit shutdown
-    // and again from finally/dispose cleanup.
-    if (_isManualClose && _closeEventEmitted) return;
+    if (_isManualClose) return;
 
-    _isManualClose = true; // 关键：标记为主动关闭
-    ++_connectionGeneration; // Ignore any callbacks still queued by the old socket.
+    _isManualClose = true;
+    final generation = ++_connectionGeneration;
+    final socket = _socket;
+
     _reconnectTimer?.cancel();
     _reconnectTimer = null;
+    _handshakeTimeout?.cancel();
+    _handshakeTimeout = null;
+    _heartbeat?.cancel();
+    _pongTimeout?.cancel();
+    _heartbeat = null;
+    _pongTimeout = null;
+
     _setState(WSState.closing);
-    _enqueue(_buildFrame(0x8, [])); // Send close frame
+    _sendQueue.clear();
+
+    // Keep the public void API. The close frame is flushed asynchronously
+    // before the underlying socket is shut down.
+    _finishManualClose(socket, generation);
+  }
+
+  Future<void> _finishManualClose(Socket? socket, int generation) async {
+    if (socket == null) {
+      _completeManualClose(generation);
+      return;
+    }
+
     try {
-      _socket?.close();
-    } catch (_) {}
+      socket.add(_buildFrame(0x8, []));
+      await socket.flush().timeout(const Duration(seconds: 2));
+      await socket.close().timeout(const Duration(seconds: 2));
+    } catch (_) {
+      try {
+        socket.destroy();
+      } catch (_) {}
+    } finally {
+      _completeManualClose(generation);
+    }
+  }
+
+  void _completeManualClose(int generation) {
+    if (generation != _connectionGeneration) return;
     _setState(WSState.closed);
     _emitCloseEvent();
     _cleanup();
+  }
+
+  Future<void> _handlePeerClose(List<int> payload, int generation) async {
+    if (generation != _connectionGeneration ||
+        _isManualClose ||
+        _state != WSState.open) {
+      return;
+    }
+
+    final socket = _socket;
+    _setState(WSState.closing);
+    _heartbeat?.cancel();
+    _pongTimeout?.cancel();
+    _heartbeat = null;
+    _pongTimeout = null;
+
+    try {
+      // RFC 6455 requires a close response when the peer initiates shutdown.
+      if (socket != null) {
+        socket.add(_buildFrame(0x8, payload));
+        await socket.flush().timeout(const Duration(seconds: 2));
+      }
+    } catch (_) {
+      // The disconnect lifecycle below still performs cleanup/reconnect.
+    } finally {
+      if (generation == _connectionGeneration) {
+        _onClose(generation);
+      }
+    }
   }
 
   /// Emits at most one close event for the current connection.
