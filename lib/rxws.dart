@@ -1,3 +1,5 @@
+library;
+
 /// RxWs - A reliable, cross-platform WebSocket client for Dart & Flutter
 /// 
 /// This package exports the public API for WebSocket functionality across all platforms:
