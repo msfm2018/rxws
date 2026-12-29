@@ -35,7 +35,7 @@ Future<void> main() async {
   });
 
   try {
-    print('Connecting to $url ...');
+    stdout.writeln('Connecting to $url ...');
     await client.connect(url).timeout(const Duration(seconds: 15));
 
     await opened.future.timeout(
@@ -44,7 +44,7 @@ Future<void> main() async {
         'TCP connected, but the WebSocket handshake did not open in time.',
       ),
     );
-    print('PASS: WSS connection and handshake established.');
+    stdout.writeln('PASS: WSS connection and handshake established.');
 
     client.sendText(probe);
     final response = await echoed.future.timeout(
@@ -58,8 +58,8 @@ Future<void> main() async {
       throw StateError('Echo mismatch: expected "$probe", got "$response".');
     }
 
-    print('PASS: text message round-trip verified.');
-    print('Received: $response');
+    stdout.writeln('PASS: text message round-trip verified.');
+    stdout.writeln('Received: $response');
   } finally {
     client.close();
     await openSubscription.cancel();
