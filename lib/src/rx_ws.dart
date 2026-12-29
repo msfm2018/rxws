@@ -373,7 +373,9 @@ class RxWs {
     } catch (error) {
       if (generation != _connectionGeneration || _isManualClose) return;
       if (!_onErrorController.isClosed) _onErrorController.add(error);
-      _reconnect();
+      // Route TCP/connect failures through the same one-shot close lifecycle
+      // as socket and heartbeat failures before scheduling any retry.
+      _onClose(generation);
     }
   }
 
