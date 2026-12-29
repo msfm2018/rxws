@@ -186,7 +186,23 @@ class WsClientIO implements WsClient {
 
   @override
   void closeWithCode(int code, [String? reason]) {
-    close();
+    // Keep the public WsClient API portable: browser WebSocket.close() only
+    // accepts 1000 or application/private codes in the 3000–4999 range.
+    if (code != 1000 && (code < 3000 || code > 4999)) {
+      throw ArgumentError.value(
+        code,
+        'code',
+        'Use 1000 or an application close code from 3000 to 4999.',
+      );
+    }
+    if (utf8.encode(reason ?? '').length > 123) {
+      throw ArgumentError.value(
+        reason,
+        'reason',
+        'The UTF-8 encoded close reason must not exceed 123 bytes.',
+      );
+    }
+    _ws.closeWithCode(code, reason);
   }
 
   @override
